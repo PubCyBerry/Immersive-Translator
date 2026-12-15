@@ -22,13 +22,11 @@
 
 ![영어와 일본어 간 번역 및 다국어 번역에서 세 모델의 점수를 비교한 그래프](docs/images/benchmarks.svg)
 
-| 번역 방향 | 평가 지표 | [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b#08b) | Hy-MT2 1.8B | TranslateGemma 4B |
+| 번역 방향 | 평가 지표 | [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b#08b) | [Hy-MT2 1.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b#benchmarks) | [TranslateGemma 4B](https://huggingface.co/pfnet/plamo-3-translate-0.8b#benchmarks) |
 |---|---|---:|---:|---:|
-| 영어 ↔ 일본어 | PFTB, SaaS, WMT24++ COMET-22 평균 | **0.6666** | ≈0.60 | ≈0.56 |
-| 영어 ↔ 14개 언어 | FLORES+ chrF++ 평균 | **54.47** | ≈52.5 | ≈51.4 |
-| 일본어 ↔ 14개 언어 | FLORES+ chrF++ 평균 | **35.90** | ≈33.0 | ≈32.1 |
-
-≈ 표시는 [PFN 공식 비교 그래프](https://huggingface.co/pfnet/plamo-3-translate-0.8b#benchmarks)에서 읽은 근삿값입니다.
+| 영어 ↔ 일본어 | PFTB, SaaS, WMT24++ COMET-22 평균 | **0.6666** | ≈0.6000 | ≈0.5600 |
+| 영어 ↔ 14개 언어 | FLORES+ chrF++ 평균 | **54.4700** | ≈52.5000 | ≈51.4000 |
+| 일본어 ↔ 14개 언어 | FLORES+ chrF++ 평균 | **35.9000** | ≈33.0000 | ≈32.1000 |
 
 ### 평균 메모리 사용량
 
