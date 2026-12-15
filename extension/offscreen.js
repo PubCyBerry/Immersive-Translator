@@ -1,28 +1,28 @@
 import { Wllama } from './vendor/wllama/wllama.js';
 
+import { hardware, concurrency, take, chunks, validate } from './engine.js';
+
 const MODEL_FILE = 'plamo-3-translate-0.8b-Q4_K_M.gguf';
 const MODEL_URL = `https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/${MODEL_FILE}`;
 const IDLE_MS = 10 * 60 * 1000;
-const CONTEXT = 16384;
-const PARALLEL = 24;
+let capacity, slots, parallel, rate;
+let active = 0;
 const encoder = new TextEncoder();
 const STOP = ['<|plamo:tag|>', '<|plamo:bos|>'];
 const LANG = /^[a-z]{2,3}(-[a-z]{4})?$/;
 const asset = (name) => chrome.runtime.getURL(`vendor/wllama/${name}`);
 
 const ports = new Set();
-const cache = new Map();
 let gpuLayers = 0;
 let model;
 const pending = [];
 let reserved = 0;
 let idleTimer;
 
-// 대기 모드에서도 방문한 페이지의 문장은 오래 보관하지 않는다.
 function touch() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
-    cache.clear();
+    if (active) return touch();
     if (!model || localStorage.preload === 'idle') close();
   }, IDLE_MS);
 }
@@ -65,7 +65,7 @@ async function modelFile(cachedOnly = false) {
 
 function loadModel(cachedFile) {
   model ??= (async () => {
-    const wllama = new Wllama(
+    const runtime = () => new Wllama(
       {
         default: asset('wllama.wasm'),
         'wllama.worker.js': asset('wllama-worker.js'),
@@ -76,15 +76,28 @@ function loadModel(cachedFile) {
     );
     const file = cachedFile ?? await modelFile();
     broadcast({ type: 'status', text: '모델 로드 중…' });
-    gpuLayers = 0;
-    await wllama.loadModel([file], {
-      n_ctx: CONTEXT,
-      n_parallel: PARALLEL,
-      cont_batching: true,
-      n_gpu_layers: navigator.gpu ? 99999 : 0,
-      swa_full: true,
-      ctx_shift: false,
-    });
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    const profile = hardware(adapter, navigator.hardwareConcurrency);
+    let wllama;
+    for (const config of [profile, { context: 8192, slots: 1 }]) {
+      wllama = runtime();
+      capacity = config.context;
+      parallel = slots = config.slots;
+      rate = 0;
+      gpuLayers = 0;
+      try {
+        await wllama.loadModel([file], {
+          n_ctx: capacity, n_parallel: slots, cont_batching: true,
+          n_gpu_layers: slots > 1 ? 99999 : 0, swa_full: true, ctx_shift: false,
+        });
+        break;
+      } catch (e) {
+        await wllama.exit().catch(console.warn);
+        if (slots === 1) throw e;
+        console.warn('GPU 초기화 실패, CPU로 재시도', e);
+      }
+    }
+    if (!gpuLayers) parallel = slots = 1;
     // llama.cpp는 GPU를 못 잡으면 조용히 CPU로 실행하므로 로드 로그로 확인한다.
     wllama.backend = gpuLayers > 0 ? 'WebGPU' : 'CPU';
     // 첫 번역에 필요한 GPU 연산도 사용자가 요청하기 전에 준비한다.
@@ -119,25 +132,14 @@ window.addEventListener('storage', event => {
 // 페이지 텍스트가 PFML3 제어 토큰을 주입하지 못하게 한다.
 const clean = (s) => s.replaceAll('<|plamo:', '<|plamo :');
 
-// shortcut: 문장 하나가 max보다 길면 그대로 보내므로 컨텍스트를 넘겨 실패할 수 있다, 그런 페이지가 나오면 글자 수로 자른다.
-function chunks(text, max = 1000) {
-  const out = [''];
-  for (const sentence of text.split(/(?<=[.!?。！？\n])/)) {
-    if (out.at(-1) && out.at(-1).length + sentence.length > max) out.push('');
-    out[out.length - 1] += sentence;
-  }
-  return out;
-}
-
-// 모든 탭이 하나의 KV 캐시를 공유한다. 긴 문단은 입력과 최대 출력만큼 공간을 남긴다.
 function drain() {
-  while (pending.length) {
-    const next = pending[0];
-    if (!next.signal.aborted && reserved + next.cost > CONTEXT) break;
-    pending.shift();
-    if (next.signal.aborted) continue;
+  while (active < parallel && pending.length) {
+    const next = take(pending, capacity - reserved, performance.now());
+    if (!next) break;
     reserved += next.cost;
+    active++;
     next.run().finally(() => {
+      active--;
       reserved -= next.cost;
       drain();
     });
@@ -146,25 +148,29 @@ function drain() {
 
 const maxTokens = length => Math.min(2048, 64 + length * 6);
 
-async function translate(wllama, { text, lang, source = '' }, abortSignal) {
+async function translate(wllama, { text, lang, source = '', context = '' }, abortSignal) {
   const inputLang = source ? `<|plamo:key|>lang<|plamo:val|>${source}` : '';
   const head = '<|plamo:tag|>dataset<|plamo:msg|>translation' +
-    '<|plamo:tag|>context<|plamo:msg|>고유명사는 번역하거나 음역하지 말고 원문 표기를 그대로 유지하세요.';
-  const parts = [];
-  for (const chunk of chunks(text)) {
-    const res = await wllama.createCompletion({
-      prompt: `${head}<|plamo:tag|>input${inputLang}<|plamo:msg|>${clean(chunk)}<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>${lang}<|plamo:msg|>`,
-      max_tokens: maxTokens(chunk.length),
-      abortSignal,
-      temperature: 0,
-      stop: STOP,
-    });
-    parts.push(res.choices[0].text.trim());
+    '<|plamo:tag|>context<|plamo:msg|>고유명사는 번역하거나 음역하지 말고 원문 표기를 그대로 유지하세요.' +
+    (context ? '\n' + clean(context) : '');
+
+  abortSignal?.throwIfAborted();
+  const start = performance.now();
+  const res = await wllama.createCompletion({
+    prompt: `${head}<|plamo:tag|>input${inputLang}<|plamo:msg|>${clean(text)}<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>${lang}<|plamo:msg|>`,
+    max_tokens: maxTokens(text.length), abortSignal, temperature: 0, stop: STOP,
+  });
+  const tokens = res.usage?.completion_tokens;
+  if (tokens >= 8 && slots > 1) {
+    const sample = 1000 * tokens * Math.max(1, active) / (performance.now() - start);
+    rate = rate ? rate * 0.8 + sample * 0.2 : sample;
+    parallel = concurrency(slots, rate);
   }
-  return parts.join(' ');
+  if (res.choices[0].finish_reason === 'length') throw new Error('번역 길이 제한');
+  return res.choices[0].text.trim();
 }
 
-chrome.runtime.onConnect.addListener((port) => {
+chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'plamo-translate') return;
   ports.add(port);
   touch();
@@ -175,12 +181,24 @@ chrome.runtime.onConnect.addListener((port) => {
   let first = true;
   port.onDisconnect.addListener(() => {
     controller.abort();
+    for (let i = pending.length - 1; i >= 0; i--) {
+      if (pending[i].signal === signal) pending.splice(i, 1);
+    }
+    requests.clear();
     ports.delete(port);
     drain();
   });
-  port.onMessage.addListener(async (job) => {
-    const { id, text, lang, source = '' } = job;
-    if (typeof text !== 'string' || !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
+  port.onMessage.addListener(async job => {
+    if (job.type === 'priority') {
+      const ranks = new Map(job.ranks);
+      for (const task of requests.values()) {
+        for (const part of task.parts) part.rank = Math.min(...task.ids.map(id => ranks.get(id) ?? 3));
+      }
+      return;
+    }
+    const { id, text, lang, source = '', context = '' } = job;
+    if (typeof text !== 'string' || typeof context !== 'string' || context.length > 256 ||
+        !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
       return port.postMessage({ id, error: '잘못된 번역 요청' });
     }
     ready ??= loadModel().catch(e => {
@@ -188,35 +206,44 @@ chrome.runtime.onConnect.addListener((port) => {
     });
     const wllama = await ready;
     if (!wllama || signal.aborted) return;
-    const key = `${source}\n${lang}\n${text}`;
-    if (cache.has(key)) return port.postMessage({ id, text: cache.get(key), backend: wllama.backend });
-    if (requests.has(key)) {
-      requests.get(key).push(id);
+    const key = JSON.stringify([source, lang, text, context]);
+    const rank = job.rank ?? 1;
+    const same = requests.get(key);
+    if (same) {
+      same.ids.push(id);
+      for (const part of same.parts) part.rank = Math.min(part.rank, rank);
       return;
     }
-    const ids = [id];
-    requests.set(key, ids);
-    // 첫 제목은 바로 표시하고 긴 첫 문단은 뒤의 짧은 문단과 함께 처리한다.
-    // 입력은 UTF-8 바이트 수로 상한을 잡고 출력은 기존 생성 한도를 보장한다.
-    const estimate = 128 + encoder.encode(clean(text)).length + maxTokens(text.length);
-    const solo = !gpuLayers || (first && estimate <= 1024);
-    const cost = solo ? CONTEXT : Math.min(CONTEXT, Math.max(Math.floor(CONTEXT / PARALLEL), estimate));
-    first = false;
-    pending.push({ cost, signal, run });
+    const pieces = chunks(text);
+    const request = { ids: [id], parts: [] };
+    requests.set(key, request);
+    let remaining = pieces.length;
+    const results = [];
+    for (const [index, piece] of pieces.entries()) {
+      const estimate = 128 + encoder.encode(clean(context + piece)).length + maxTokens(piece.length);
+      const solo = first && pieces.length === 1 && estimate <= 1024 && rank <= 1;
+      const cost = solo ? capacity : Math.min(capacity, Math.max(Math.floor(capacity / slots), estimate));
+      first = false;
+      const part = { cost, rank, time: performance.now(), signal, run: () => run(index, piece) };
+      request.parts.push(part);
+      pending.push(part);
+    }
     drain();
 
-    async function run() {
+    async function run(index, piece) {
+      if (requests.get(key) !== request) return;
       try {
-        const result = await translate(wllama, job, signal);
-        if (signal.aborted) return;
-        if (cache.size >= 5000) cache.clear();
-        cache.set(key, result);
-        for (const id of ids) port.postMessage({ id, text: result, backend: wllama.backend });
-      } catch (e) {
-        if (signal.aborted) return;
-        for (const id of ids) port.postMessage({ id, error: String(e?.message ?? e) });
-      } finally {
+        results[index] = await translate(wllama, { lang, source, context, text: piece }, signal);
+        if (signal.aborted || requests.get(key) !== request || --remaining > 0) return;
+        const result = results.join(' ');
+        const warning = validate(text, result, lang);
         requests.delete(key);
+        for (const id of request.ids) port.postMessage({ id, text: result, backend: wllama.backend, warning, parallel });
+      } catch (e) {
+        if (signal.aborted || requests.get(key) !== request) return;
+        requests.delete(key);
+        for (const id of request.ids) port.postMessage({ id, error: String(e?.message ?? e) });
+      } finally {
         touch();
       }
     }
