@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 414" width="1040" height="414" role="img" aria-labelledby="title desc">
+  <title id="title">번역 품질 비교</title>
+  <desc id="desc">각 행에서 오른쪽일수록 점수가 높습니다. PLaMo는 GGUF Q4_K_M 점수이며 비교 모델은 PFN 그래프에서 읽은 근삿값입니다.</desc>
+  <rect x="1" y="1" width="1038" height="412" rx="20" fill="#fff" stroke="#dbe3ea"/>
+  <g font-family="Segoe UI, Apple SD Gothic Neo, Malgun Gothic, sans-serif" fill="#192e40">
+    <g transform="translate(40 37)" fill="#007361" stroke="#fff" stroke-width="2"><circle r="9"/></g>
+    <text x="59" y="44" font-size="21" font-weight="700" fill="#007361" text-anchor="start">PLaMo 3 Translate 0.8B</text>
+    <g transform="translate(365 37)" fill="#435AC5" stroke="#fff" stroke-width="2"><path d="M0 -10 10 0 0 10 -10 0Z"/></g>
+    <text x="384" y="44" font-size="21" font-weight="700" fill="#435AC5" text-anchor="start">Hy-MT2 1.8B</text>
+    <g transform="translate(588 37)" fill="#AD530D" stroke="#fff" stroke-width="2"><rect x="-8" y="-8" width="16" height="16" rx="2"/></g>
+    <text x="607" y="44" font-size="21" font-weight="700" fill="#AD530D" text-anchor="start">TranslateGemma 4B</text>
+    <text x="1005" y="43" font-size="16" font-weight="400" fill="#4a6173" text-anchor="end">높을수록 우수 →</text>
+    <g>
+      <path d="M30 73H1010" stroke="#e1e8ed"/>
+      <text x="34" y="128" font-size="23" font-weight="700" fill="#192e40" text-anchor="start">영어 ↔ 일본어</text>
+      <text x="34" y="156" font-size="17" font-weight="400" fill="#50677a" text-anchor="start">PFTB, SaaS, COMET-22 평균</text>
+      <path d="M344 132h612" fill="none" stroke="#dce4eb" stroke-width="5" stroke-linecap="round"/>
+      <path d="M344 126v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="344" y="164" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">0.54</text>
+      <path d="M497 126v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="497" y="164" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">0.58</text>
+      <path d="M650 126v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="650" y="164" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">0.62</text>
+      <path d="M803 126v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="803" y="164" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">0.66</text>
+      <path d="M956 126v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="956" y="164" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">0.70</text>
+      <g transform="translate(828.37 132)" fill="#007361" stroke="#fff" stroke-width="2"><circle r="9"/></g>
+      <text x="828.37" y="114" font-size="21" font-weight="700" fill="#007361" text-anchor="middle">0.6666</text>
+      <g transform="translate(573.5 132)" fill="#435AC5" stroke="#fff" stroke-width="2"><path d="M0 -10 10 0 0 10 -10 0Z"/></g>
+      <text x="573.5" y="114" font-size="21" font-weight="700" fill="#435AC5" text-anchor="middle">≈0.60</text>
+      <g transform="translate(420.5 132)" fill="#AD530D" stroke="#fff" stroke-width="2"><rect x="-8" y="-8" width="16" height="16" rx="2"/></g>
+      <text x="420.5" y="114" font-size="21" font-weight="700" fill="#AD530D" text-anchor="middle">≈0.56</text>
+    </g>
+    <g>
+      <path d="M30 185H1010" stroke="#e1e8ed"/>
+      <text x="34" y="240" font-size="23" font-weight="700" fill="#192e40" text-anchor="start">영어 ↔ 14개 언어</text>
+      <text x="34" y="268" font-size="17" font-weight="400" fill="#50677a" text-anchor="start">FLORES+ chrF++</text>
+      <path d="M344 244h612" fill="none" stroke="#dce4eb" stroke-width="5" stroke-linecap="round"/>
+      <path d="M344 238v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="344" y="276" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">50</text>
+      <path d="M497 238v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="497" y="276" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">51.5</text>
+      <path d="M650 238v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="650" y="276" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">53</text>
+      <path d="M803 238v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="803" y="276" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">54.5</text>
+      <path d="M956 238v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="956" y="276" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">56</text>
+      <g transform="translate(799.94 244)" fill="#007361" stroke="#fff" stroke-width="2"><circle r="9"/></g>
+      <text x="799.94" y="226" font-size="21" font-weight="700" fill="#007361" text-anchor="middle">54.47</text>
+      <g transform="translate(599 244)" fill="#435AC5" stroke="#fff" stroke-width="2"><path d="M0 -10 10 0 0 10 -10 0Z"/></g>
+      <text x="599" y="226" font-size="21" font-weight="700" fill="#435AC5" text-anchor="middle">≈52.5</text>
+      <g transform="translate(486.8 244)" fill="#AD530D" stroke="#fff" stroke-width="2"><rect x="-8" y="-8" width="16" height="16" rx="2"/></g>
+      <text x="486.8" y="226" font-size="21" font-weight="700" fill="#AD530D" text-anchor="middle">≈51.4</text>
+    </g>
+    <g>
+      <path d="M30 297H1010" stroke="#e1e8ed"/>
+      <text x="34" y="352" font-size="23" font-weight="700" fill="#192e40" text-anchor="start">일본어 ↔ 14개 언어</text>
+      <text x="34" y="380" font-size="17" font-weight="400" fill="#50677a" text-anchor="start">FLORES+ chrF++</text>
+      <path d="M344 356h612" fill="none" stroke="#dce4eb" stroke-width="5" stroke-linecap="round"/>
+      <path d="M344 350v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="344" y="388" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">31</text>
+      <path d="M497 350v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="497" y="388" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">32.5</text>
+      <path d="M650 350v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="650" y="388" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">34</text>
+      <path d="M803 350v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="803" y="388" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">35.5</text>
+      <path d="M956 350v12" stroke="#9aaebb" stroke-width="1.5"/>
+      <text x="956" y="388" font-size="16" font-weight="400" fill="#586d7b" text-anchor="middle">37</text>
+      <g transform="translate(843.8 356)" fill="#007361" stroke="#fff" stroke-width="2"><circle r="9"/></g>
+      <text x="843.8" y="338" font-size="21" font-weight="700" fill="#007361" text-anchor="middle">35.90</text>
+      <g transform="translate(548 356)" fill="#435AC5" stroke="#fff" stroke-width="2"><path d="M0 -10 10 0 0 10 -10 0Z"/></g>
+      <text x="548" y="338" font-size="21" font-weight="700" fill="#435AC5" text-anchor="middle">≈33.0</text>
+      <g transform="translate(456.2 356)" fill="#AD530D" stroke="#fff" stroke-width="2"><rect x="-8" y="-8" width="16" height="16" rx="2"/></g>
+      <text x="456.2" y="338" font-size="21" font-weight="700" fill="#AD530D" text-anchor="middle">≈32.1</text>
+    </g>
+  </g>
+</svg>

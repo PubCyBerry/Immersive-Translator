@@ -18,19 +18,19 @@
 
 ### 번역 품질
 
-[PLaMo 3 Translate 0.8B 공식 벤치마크](https://huggingface.co/pfnet/plamo-3-translate-0.8b#08b)에서 이 확장 프로그램이 사용하는 **GGUF Q4_K_M** 모델의 점수를 가져왔습니다. 각 지표는 점수가 높을수록 좋습니다.
+사용 모델: [PLaMo 3 Translate 0.8B GGUF Q4_K_M](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF)
 
-| 벤치마크 | 번역 방향 | 점수 |
-|---|---|---:|
-| PFTB | 영어 ↔ 일본어 | 0.5832 |
-| SaaS | 영어 → 일본어 | 0.5451 |
-| WMT24++ COMET-22 | 영어 → 일본어 | 0.8716 |
-| FLORES+ chrF++ | 영어 ↔ 14개 언어 평균 | 54.47 |
-| FLORES+ chrF++ | 일본어 ↔ 14개 언어 평균 | 35.90 |
+![영어와 일본어 간 번역 및 다국어 번역에서 세 모델의 점수를 비교한 그래프](docs/images/benchmarks.svg)
+
+| 번역 방향 | 평가 지표 | [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b#08b) | Hy-MT2 1.8B | TranslateGemma 4B |
+|---|---|---:|---:|---:|
+| 영어 ↔ 일본어 | PFTB, SaaS, WMT24++ COMET-22 평균 | **0.6666** | ≈0.60 | ≈0.56 |
+| 영어 ↔ 14개 언어 | FLORES+ chrF++ 평균 | **54.47** | ≈52.5 | ≈51.4 |
+| 일본어 ↔ 14개 언어 | FLORES+ chrF++ 평균 | **35.90** | ≈33.0 | ≈32.1 |
+
+≈ 표시는 [PFN 공식 비교 그래프](https://huggingface.co/pfnet/plamo-3-translate-0.8b#benchmarks)에서 읽은 근삿값입니다.
 
 ### 평균 메모리 사용량
-
-RTX A6000에서 웹페이지를 번역할 때 브라우저가 추가로 사용한 메모리입니다.
 
 | VRAM | RAM |
 |---:|---:|
@@ -44,7 +44,6 @@ RTX A6000에서 웹페이지를 번역할 때 브라우저가 추가로 사용�
 | 추론 엔진 | [wllama](extension/vendor/wllama), WebAssembly, WebGPU | 브라우저에서 모델 실행과 문단 병렬 처리 |
 | 브라우저 확장 | Manifest V3, Service Worker, Offscreen API | 현재 탭과 번역 엔진 연결 |
 | 사용자 화면 | JavaScript, HTML, CSS | 본문 추출, 원문과 번역문 표시, 언어 설정 |
-| 로컬 저장소 | OPFS | 다운로드한 모델을 브라우저에 저장하고 재사용 |
 
 ## 개발 및 테스트
 
@@ -54,5 +53,3 @@ RTX A6000에서 웹페이지를 번역할 때 브라우저가 추가로 사용�
 npm ci
 npm test
 ```
-
-Built with PLaMo.
