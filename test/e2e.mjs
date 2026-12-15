@@ -1,0 +1,223 @@
+// Edge에 확장 프로그램을 올려 실제 모델로 페이지를 번역해 본다. 첫 실행은 모델(약 570MB)을 내려받는다.
+import assert from 'node:assert/strict';
+import { cp, readFile, writeFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+
+const root = join(import.meta.dirname, '..');
+const ext = join(tmpdir(), 'plamo-translator-e2e-ext');
+const profile = join(tmpdir(), 'plamo-translator-e2e-profile'); // 모델 캐시를 다음 실행에 다시 쓴다.
+
+// 자동화에는 activeTab을 주는 사용자 클릭이 없으므로 테스트용 사본에만 호스트 권한을 넣는다.
+await rm(ext, { recursive: true, force: true });
+await cp(join(root, 'extension'), ext, { recursive: true });
+const manifest = JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8'));
+manifest.host_permissions = ['http://127.0.0.1/*'];
+await writeFile(join(ext, 'manifest.json'), JSON.stringify(manifest));
+
+const html = await readFile(join(import.meta.dirname, 'page.html'));
+const server = createServer((_req, res) => res.setHeader('content-type', 'text/html').end(html));
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const url = `http://127.0.0.1:${server.address().port}/`;
+
+const context = await chromium.launchPersistentContext(profile, {
+  channel: 'msedge',
+  headless: false,
+  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+});
+try {
+  const previous = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 30_000 }));
+  // 영구 프로필에 등록된 이전 버전의 백그라운드 스크립트를 교체한다.
+  const next = context.waitForEvent('serviceworker', { timeout: 30_000 });
+  await previous.evaluate(() => chrome.runtime.reload());
+  const worker = await next;
+  const page = await context.newPage();
+  page.on('console', (m) => console.log('[page]', m.text()));
+  await page.goto(url);
+  const original = await page.locator('body').innerHTML();
+
+  const controller = await context.newPage();
+  await controller.goto(new URL('options.html', worker.url()).href);
+  await controller.waitForFunction(async () =>
+    (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length === 1,
+    null, { timeout: 5000 });
+  await controller.goto(new URL('popup.html', worker.url()).href);
+  await controller.evaluate(() => localStorage.clear());
+  await controller.reload();
+  assert.equal(await controller.inputValue('#source'), '');
+  await controller.selectOption('#lang', 'ko');
+  const settingsTab = context.waitForEvent('page');
+  await controller.click('#options');
+  const settings = await settingsTab;
+  await settings.waitForURL(new URL('options.html', worker.url()).href);
+  async function clickPopup(button) {
+    await page.bringToFront();
+    await worker.evaluate(async () => chrome.action.openPopup({ windowId: (await chrome.windows.getLastFocused()).id }));
+    const options = { timeout: 5000, polling: 100 };
+    await controller.waitForFunction(
+      () => chrome.extension.getViews({ type: 'popup' })[0]?.document.querySelector('#lang option'),
+      null, options,
+    );
+    await controller.evaluate((button) => {
+      const [popup] = chrome.extension.getViews({ type: 'popup' });
+      popup.document.querySelector(button).click();
+    }, button);
+    await controller.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length, null, options);
+  }
+
+  async function waitForTranslation() {
+    await page.waitForFunction(() =>
+      document.querySelector('div.notranslate[role=status]')?.textContent.includes('번역 완료'));
+  }
+
+  const started = Date.now();
+  await clickPopup('#translate');
+  const toast = page.locator('div.notranslate[role=status]');
+  let last = '';
+  while (!last.includes('번역 완료')) {
+    assert.ok(Date.now() - started < 20 * 60_000, `시간 초과: ${last}`);
+    assert.ok(!/오류|못했습니다|끊어졌습니다/.test(last), last);
+    await page.waitForTimeout(500);
+    const text = await toast.textContent();
+    if (text !== last) console.log('[toast]', (last = text));
+  }
+  console.log(`소요 시간 ${((Date.now() - started) / 1000).toFixed(1)}s`);
+
+  const translations = page.locator('.plamo-translation');
+  const ids = ['#title', '#para', '#ja', '#package', '#feature', '#names', '#cloud', '#variants'];
+  assert.equal(await translations.count(), ids.length);
+  assert.equal(await page.locator('table .plamo-translation, aside .plamo-translation').count(), 0);
+  for (const id of ids) {
+    const result = page.locator(`${id} > .plamo-translation[lang="ko"]`);
+    assert.equal(await result.count(), 1);
+    assert.ok(await result.isVisible());
+    console.log(id, '=>', await page.locator(id).innerText());
+    assert.match(await result.textContent(), /[가-힣]/);
+    assert.equal(await result.evaluate(el => getComputedStyle(el).display), id === '#title' ? 'inline' : 'block');
+  }
+  assert.match(await page.locator('#title').innerText(), /^Get Started/);
+  assert.match(await page.locator('#para').innerText(), /^For an advanced example.*WebLLM Chat\.\n/);
+  assert.equal(await page.locator('#para .plamo-translation a').getAttribute('href'), 'https://example.com/dashboard');
+  assert.equal(await page.locator('#package .plamo-translation code').textContent(), '@openuidev/channels');
+  for (const [id, terms] of Object.entries({
+    names: ['Claude', 'Qwen', 'Nemotron', 'Inkling'],
+    cloud: ['클라우드', 'Claude'],
+    variants: ['claude', 'Inkling-2-Mini', 'Qwen3.5-7B'],
+  })) {
+    const translated = await page.locator(`#${id} .plamo-translation`).textContent();
+    for (const term of terms) assert.ok(translated.includes(term), translated);
+  }
+  assert.match(await page.locator('#feature .plamo-translation strong').textContent(), /[가-힣]/);
+  assert.equal(await page.locator('#feature .plamo-translation a').getAttribute('href'), url + '#benchmarks');
+  const source = await page.locator('body').evaluate((body) => {
+    const copy = body.cloneNode(true);
+    copy.querySelectorAll('.plamo-translation').forEach((node) => node.remove());
+    return copy.innerHTML;
+  });
+  assert.equal(source, original, '번역 중에도 원문과 링크 보존');
+  assert.match(last, /WebGPU/, `GPU로 실행되지 않음: ${last}`);
+
+  const first = await translations.first().elementHandle();
+  await clickPopup('#translate');
+  await page.waitForFunction((node) => !node.isConnected, first);
+  await waitForTranslation();
+  assert.equal(await translations.count(), ids.length);
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+  assert.equal(await page.locator('body').innerHTML(), original);
+
+  // 일반 문서에서 본문과 도구 모음이 같은 main 안에 있는 경우
+  await page.locator('main').evaluate(main => main.removeAttribute('id'));
+  await page.locator('article').evaluate(article => {
+    article.className = 'prose';
+    article.innerHTML = '<h2>Get Started</h2><h3 style="width:140px">Allow connections from the gateway</h3>' +
+      '<div role="alert"><p>Please check your settings.</p></div><table><tr><td>Details</td></tr></table>';
+    article.after(Object.assign(document.createElement('div'), { id: 'toc', textContent: 'On this page' }));
+  });
+  await controller.selectOption('#source', 'en');
+  await controller.reload();
+  assert.equal(await controller.inputValue('#source'), 'en');
+  assert.equal(await controller.inputValue('#lang'), 'ko');
+  await clickPopup('#translate');
+  await waitForTranslation();
+  assert.equal(await translations.count(), 4);
+  assert.equal(await page.locator('h3 .plamo-translation').evaluate(el => el.style.display), 'block');
+  assert.equal(await page.locator('[role=alert] .plamo-translation').count(), 1);
+  assert.equal(await page.locator('aside .plamo-translation,#toc .plamo-translation,nav .plamo-translation').count(), 0);
+  for (const [name, value] of Object.entries({ scope: 'page', tables: 'skip', headings: 'below', size: '90', gap: '0.8' })) {
+    await settings.selectOption(`[name="${name}"]`, value);
+  }
+  await settings.reload();
+  assert.equal(await settings.inputValue('[name="scope"]'), 'page');
+  await clickPopup('#translate');
+  await waitForTranslation();
+  assert.ok(await page.locator('#toc .plamo-translation').isVisible());
+  assert.equal(await page.locator('table .plamo-translation, nav .plamo-translation').count(), 0);
+  assert.equal(await page.locator('h2 .plamo-translation').evaluate(el => el.style.display), 'block');
+  assert.deepEqual(await page.locator('p .plamo-translation').evaluate(el => [el.style.fontSize, el.style.marginBlockStart]), ['90%', '0.8em']);
+  await settings.click('button[type="reset"]');
+  await settings.reload();
+  assert.equal(await settings.inputValue('[name="scope"]'), 'main');
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+
+  // 고정 높이 링크, 말줄임 열, 좁은 행과 스크롤 영역을 함께 확인한다.
+  await page.locator('article').evaluate(article => {
+    article.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;width:360px">
+        <span id="clip" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Allow connections from the gateway</span>
+        <a href="/rank" id="badge" style="display:flex;flex:none;align-items:center;height:19px;font:13px/16px Arial"><span>Leaderboard</span></a>
+      </div>
+      <div id="row" style="display:flex;white-space:nowrap;align-items:center;width:50vw;height:28px">
+        <div>Allow connections from the gateway</div>
+      </div>
+      <div id="scroll" style="height:40px;overflow:auto"><p style="margin-top:90px">Please check your settings.</p></div>`;
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await clickPopup('#translate');
+  await waitForTranslation();
+  assert.equal(await page.locator('#badge').evaluate(el => el.scrollHeight), 19);
+  assert.ok(await page.locator('#badge .plamo-translation').isVisible());
+  assert.ok(await page.locator('#clip .plamo-translation').evaluate(el =>
+    el.title === el.textContent && el.clientWidth <= el.parentElement.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
+  assert.ok(await page.locator('#scroll .plamo-translation').isVisible());
+  const rowText = page.locator('#row .plamo-translation');
+  await rowText.waitFor({ state: 'visible' });
+  await page.setViewportSize({ width: 540, height: 720 });
+  await rowText.waitFor({ state: 'hidden', timeout: 3000 });
+  assert.ok(await page.locator('#row').evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await rowText.waitFor({ state: 'visible', timeout: 3000 });
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+
+  // 길이가 다른 문단과 중복 문장이 섞여도 요청한 위치에 각각 표시한다.
+  const paragraphs = [
+    'Please check the project dashboard for the latest changes. '.repeat(8),
+    ...Array.from({ length: 32 }, (_, i) => `Open project number ${2100 + (i % 27)}.`),
+  ];
+  await page.locator('article').evaluate((article, texts) => {
+    article.replaceChildren(...texts.map(text => Object.assign(document.createElement('p'), { textContent: text })));
+  }, paragraphs);
+  await clickPopup('#translate');
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+  assert.match(await toast.textContent(), /원문만 표시/);
+  await clickPopup('#translate');
+  await waitForTranslation();
+  const results = await translations.allTextContents();
+  assert.equal(results.length, paragraphs.length);
+  assert.match(results[0], /[가-힣]/);
+  for (const [i, text] of results.slice(1).entries()) {
+    assert.ok(text.includes(String(2100 + (i % 27))), text);
+    assert.equal(text, results[1 + (i % 27)]);
+  }
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+  console.log('PASS');
+} finally {
+  await context.close();
+  server.close();
+}

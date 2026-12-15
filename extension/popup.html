@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>PLaMo Translator</title>
+<link rel="stylesheet" href="ui.css">
+<body class="popup">
+<header>
+  <h1><span class="mark" aria-hidden="true">文</span>PLaMo Translator</h1>
+  <button id="options">설정</button>
+</header>
+<div class="languages">
+  <label>원본 언어<select id="source"><option value="">자동 감지</option></select></label>
+  <span aria-hidden="true">→</span>
+  <label>대상 언어<select id="lang"></select></label>
+</div>
+<div class="actions">
+  <button class="primary" id="translate">번역</button>
+  <button id="restore">원문 보기</button>
+</div>
+<p id="status" role="alert"></p>
+<footer>Built with PLaMo. 기기에서 번역합니다.<br>첫 실행 시 모델을 약 573MB 내려받습니다.</footer>
+<script src="popup.js"></script>
+</body>
+</html>

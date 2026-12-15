@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "wllama": {
+    "repository": "https://github.com/ngxson/wllama.git",
+    "commit": "d275dac17bc7f190161deb24fd834ce03342e2bc"
+  },
+  "llamaCpp": {
+    "commit": "5aeac37a35b44fde4bdffaec9159f2fcb253b622"
+  },
+  "emscripten": {
+    "image": "emscripten/emsdk:4.0.20",
+    "tag": "4.0.20"
+  },
+  "dawn": {
+    "tag": "v20260317.182325"
+  },
+  "toolchain": {
+    "node": "v24.22.3",
+    "tsup": "8.4.0",
+    "packageLockSha256": "1cd515163a5a3e4097ef9848fea12720570ef71967bc4c2e45dba1b4ec6534ef"
+  },
+  "features": [
+    "webgpu",
+    "jspi",
+    "memory64",
+    "compat"
+  ],
+  "compat": true,
+  "patches": [
+    {
+      "file": "0001-static-worker-script.patch",
+      "sha256": "6f2c3ba185a1cefc0473699bf19a618542f95a514d4838d66bb91cb7527769d4"
+    },
+    {
+      "file": "0002-packaged-asset-paths.patch",
+      "sha256": "40f655f321f83a37dd22505c11a1454c0aedc78e2af4e36d97533e2c0ff6edd4"
+    },
+    {
+      "file": "0003-wasm-simd-cpu-kernels.patch",
+      "sha256": "2282e0c7609c6083622c2c75eca79ea900151e323b23b94c50fa2a9ac90de4ac"
+    },
+    {
+      "file": "0004-webgpu-reuse-bind-groups.patch",
+      "sha256": "6a444cf27f17da394a55e93c88d875243d673890e3b463486d561b84ff463468"
+    },
+    {
+      "file": "0005-disable-prompt-cache.patch",
+      "sha256": "6bfef7feafe65498f11d51268eb5b11c147adc7b989fc0afa1a33cb056d1b4d1"
+    },
+    {
+      "file": "0006-retry-dawn-download.patch",
+      "sha256": "b57213c62ddf0890e3bc32f1a99f68720fdc0961b4436a39ee27f8cf7d48980e"
+    },
+    {
+      "file": "0007-webgpu-adapter-device-retry.patch",
+      "sha256": "8049de214d30ea37cd9a6572677e7aed6ef1abc2100b9ceef8a925a52cc2d565"
+    },
+    {
+      "file": "0008-webgpu-debug-profile.patch",
+      "sha256": "e5251b3945620cba727152eb1fb2b881134a5ff674943e3447a825f6ed1a0f2e"
+    },
+    {
+      "file": "0009-webgpu-wave64-flash-attn.patch",
+      "sha256": "9cba4b3dece5b0b184e791103a3ec501695ccb06723d706ee3dfd4293fe1f989"
+    },
+    {
+      "file": "0010-webgpu-mat-vec-workgroup.patch",
+      "sha256": "3a78113aa352635f5ebc62b4bbf22de82f027d713ff5222cedfbe1d55a76b8e8"
+    },
+    {
+      "file": "0011-greedy-sample-scan.patch",
+      "sha256": "091144342ed987e3ef4b79176c7d2f5a2d1938bfa7b664e132954542354adeed"
+    },
+    {
+      "file": "0012-backend-argmax.patch",
+      "sha256": "162e690a863365ba802b9307d8a82f9aa83d6ce2c517e9292ca3ca79e82b7acf"
+    },
+    {
+      "file": "0013-get-result-pending-first.patch",
+      "sha256": "cfb9b6cbbb79a8b0e42833810b85b9dfe6f1addd50580c572799be9a053befbe"
+    },
+    {
+      "file": "0014-webgpu-flash-attn-skip-masked-tiles.patch",
+      "sha256": "97fca018692a18eecd1abd7a52c9b1d4e88a65224d684344762d9839f66a95f5"
+    },
+    {
+      "file": "0015-webgpu-wave64-vendor-gate.patch",
+      "sha256": "a3be71f7ed89fc5bf17842930eaf29ad3ec4d749781fcb7b58352016be7863af"
+    },
+    {
+      "file": "0016-webgpu-masked-tile-skip-vendor-gate.patch",
+      "sha256": "ec6755d0f258727ad5e7ac979c31dc314826e4a5ae3a3ebb0b337d6e120ecbcd"
+    },
+    {
+      "file": "0017-plamo-tokenizer-table-build.patch",
+      "sha256": "56c099321378f2a1ed3119da9d7ec318e946dedb64a65a86c57b7e98d756adf4"
+    },
+    {
+      "file": "0018-result-json-invalid-utf8.patch",
+      "sha256": "9b49ae6e374f9ff8ef9ee7808d57573e32b1ba91adbad42c89b06fbe592e074f"
+    },
+    {
+      "file": "0019-webgpu-shared-prefix-kv.patch",
+      "sha256": "1edc9dd5fc0cd202684e19573e12c91869f055884025cb8e8d20fe4671502e7d"
+    },
+    {
+      "file": "0020-wasm32-relaxed-simd-gemm.patch",
+      "sha256": "614d1f1eaae12296466d87660177180afaf2b19362df3948a148c606a3fc8703"
+    },
+    {
+      "file": "0021-webgpu-flash-attn-tuning.patch",
+      "sha256": "c3e894ec83407061648271f3a487372bde82e64cb0edb3db9d3338dd7bdafb1d"
+    },
+    {
+      "file": "0022-opfs-sync-readahead.patch",
+      "sha256": "0dbcd7a88bfeb4b5ee764aa56ebb10dcdeaa42f6f7f923260eca6ddc13f31404"
+    },
+    {
+      "file": "0024-webgpu-mmvq-batch-order.patch",
+      "sha256": "b737c6a4371304dae59793debcb9a82cab558f9493f9f82c55c11a1601ccd1b0"
+    }
+  ],
+  "files": {
+    "wllama.js": {
+      "bytes": 231073,
+      "sha256": "c66b9b71e4d169fe27e256f6893457622c20355dad4c7bf5732a18f83a46d5a9",
+      "minimumBytes": 50000
+    },
+    "wllama.wasm": {
+      "bytes": 9269925,
+      "sha256": "d9e34f6e27e5ec3c140d420f5760db8e8ed10336ceffe08b31e61414bd084aef",
+      "minimumBytes": 4194304
+    },
+    "wllama-worker.js": {
+      "bytes": 21590,
+      "sha256": "8495cfe98e66545a472efff6e21fb0529b575c2eeba716775060ae8c46438285",
+      "minimumBytes": 10000
+    },
+    "wllama-module.js": {
+      "bytes": 141792,
+      "sha256": "8ce48955ec22b5d249cead5c2e40652c15c67d20b294a3e0df668877b2d14df6",
+      "minimumBytes": 50000
+    },
+    "wllama-pthread.js": {
+      "bytes": 141753,
+      "sha256": "dedf957eec3dd64a5116ef512b64e1981a7861b253ef3016852b9a2273b54e56",
+      "minimumBytes": 50000
+    },
+    "wllama-compat.wasm": {
+      "bytes": 16874221,
+      "sha256": "bbbf78cc57ba3f878d131e01b4a04a51d0d7afdc96ec6d6b205389d163692e91",
+      "minimumBytes": 4194304
+    },
+    "wllama-compat-module.js": {
+      "bytes": 175033,
+      "sha256": "00bf396a70c3a9a14cdfd00a0ebc2ac552be84519243314d59617609391a2d41",
+      "minimumBytes": 50000
+    },
+    "wllama-compat-pthread.js": {
+      "bytes": 174994,
+      "sha256": "3d1e273f1e6948c70bb41c47347d8d17015a454a1ffba7ea1708ff5a3d3f3637",
+      "minimumBytes": 50000
+    }
+  }
+}

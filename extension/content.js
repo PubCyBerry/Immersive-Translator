@@ -1,0 +1,262 @@
+(() => {
+  // 팝업이 누를 때마다 이 파일을 다시 주입한다.
+  if (globalThis.__plamoTranslator) return;
+  globalThis.__plamoTranslator = true;
+
+  const SKIP =
+    'script,style,noscript,template,textarea,select,button,nav,footer,body>header,pre,svg,math,kbd,samp,' +
+    '[role="navigation"],[role="tablist"],[role="toolbar"],[role="menu"],[role="button"],[role="search"],[role="banner"],' +
+    '[contenteditable]:not([contenteditable="false"]),[translate="no"],.notranslate,.sr-only,.visually-hidden,[aria-hidden="true"]';
+  const HEADING = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
+  const translations = new Map();
+  let port, toast, hideTimer;
+  let generation = 0;
+
+  function show(text, autoHide) {
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.className = 'notranslate';
+      toast.setAttribute('role', 'status');
+      toast.style.cssText =
+        'all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:8px 12px;border-radius:8px;background:#222;color:#fff;font:13px/1.4 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+      document.documentElement.append(toast);
+    }
+    toast.textContent = `PLaMo: ${text}`;
+    toast.style.display = 'block';
+    clearTimeout(hideTimer);
+    if (autoHide) hideTimer = setTimeout(() => (toast.style.display = 'none'), 4000);
+  }
+
+  // 링크와 강조 안의 글도 같은 문단으로 묶되 중첩된 블록은 따로 번역한다.
+  function collect(settings) {
+    const jobs = [];
+    const focused = settings.scope !== 'page';
+    const skip = SKIP + (focused ? ',aside,[role="complementary"],#toc,.toc,.sidebar,.table-of-contents' : '') +
+      (settings.tables === 'skip' ? ',table,[role="table"]' : '') +
+      (settings.headings === 'skip' ? ',' + HEADING : '');
+    function block(el) {
+      let nodes = [];
+      let anchor;
+      function flush() {
+        const links = [];
+        const codes = [];
+        let prose = false;
+        let bold = false;
+        const text = nodes.map(([node, value]) => {
+          if (node.nodeName === 'BR') return ' ';
+          const parent = node.parentElement;
+          if (parent.matches('code')) {
+            codes.push(value);
+            return `\`${value}\``;
+          }
+          if (/\p{L}/u.test(value)) prose = true;
+          if (parent.childNodes.length !== 1 || parent === el) return value;
+          if (parent.matches('strong,b')) {
+            bold = true;
+            return `**${value}**`;
+          }
+          if (parent.matches('a[href]') && /^https?:$/.test(parent.protocol)) {
+            return `[${value}](${links.push(parent.href)})`;
+          }
+          return value;
+        }).join('').replace(/\s+/g, ' ').trim();
+        if (prose) {
+          const top = el.getBoundingClientRect().top;
+          jobs.push({ el, anchor, nodes, text, links, codes, bold, order: top < 0 ? top + 1e7 : top });
+        }
+        nodes = [];
+      }
+      function visit(node, child) {
+        if (node.nodeType === Node.TEXT_NODE || node.nodeName === 'BR') {
+          nodes.push([node, node.nodeValue]);
+          anchor = child;
+          return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE || node.matches(skip)) return;
+        const style = getComputedStyle(node);
+        if (style.display === 'none' || style.visibility !== 'visible' || style.contentVisibility === 'hidden') return;
+        if (node.matches('code') && style.display !== 'inline') return;
+        if (style.display === 'inline' || style.display === 'contents') {
+          for (const inner of node.childNodes) visit(inner, child);
+        } else {
+          flush();
+          block(node);
+        }
+      }
+      for (const child of el.childNodes) visit(child, child);
+      flush();
+    }
+    const repo = document.querySelector('#repos-split-pane-content');
+    let root = document.body;
+    if (focused && repo) {
+      root = repo.querySelector('article.markdown-body');
+    } else if (focused) {
+      root = document.querySelector('main,[role="main"]') ?? root;
+      const articles = [...root.querySelectorAll('article,[role="article"]')].filter(
+        el => !el.closest(skip) && el.checkVisibility() && el.querySelector('p,h1,h2,li'),
+      );
+      if (articles.length === 1) root = articles[0];
+    }
+    if (root && !root.closest(skip)) block(root);
+    return jobs.sort((a, b) => a.order - b.order);
+  }
+
+  function restore() {
+    generation++;
+    port?.disconnect();
+    port = undefined;
+    for (const translation of translations.keys()) translation.remove();
+    translations.clear();
+  }
+
+  function layout(el, heading, settings) {
+    const style = getComputedStyle(el);
+    if (heading && settings.headings === 'below') return 'paragraph';
+    if (style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap') return 'ellipsis';
+    if (style.whiteSpace === 'nowrap' || style.display === 'inline-block' ||
+        (style.display.includes('flex') && style.flexDirection.startsWith('row')) ||
+        el.matches('a[href], a[href] > span')) return 'label';
+    if (heading) return 'heading';
+    return 'paragraph';
+  }
+
+  // 고정 높이 행이나 좁은 링크가 번역문을 수용하지 못하면 원문을 우선한다.
+  function fits(span) {
+    const rect = span.getBoundingClientRect();
+    for (let box = span.parentElement; box && box !== document.body; box = box.parentElement) {
+      if (!box.clientHeight) continue;
+      const style = getComputedStyle(box);
+      if (/auto|scroll/.test(style.overflowY)) break;
+      const bounds = box.getBoundingClientRect();
+      if (rect.top < bounds.top - 2 || rect.bottom > bounds.bottom + 2 ||
+          rect.left < bounds.left - 2 || rect.right > bounds.right + 2) return false;
+      if (bounds.height > rect.height * 4) break;
+      if (/flex|grid/.test(style.display) && style.overflowX === 'visible' && box.scrollWidth > box.clientWidth + 2) {
+        // 음수 여백으로 행 밖에 걸쳐 둔 아이콘은 원래 위치를 허용한다.
+        for (const child of box.children) {
+          const item = getComputedStyle(child);
+          if (item.position === 'absolute' || item.position === 'fixed' || !child.getClientRects().length) continue;
+          const edge = child.getBoundingClientRect();
+          if (edge.right + Math.min(0, parseFloat(item.marginRight)) > bounds.right + 2 ||
+              edge.left - Math.min(0, parseFloat(item.marginLeft)) < bounds.left - 2) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function position(span, mode) {
+    const el = span.parentElement;
+    const style = span.style;
+    if (mode === 'heading' && (span.getClientRects().length > 1 ||
+        span.getBoundingClientRect().top > el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).fontSize))) {
+      style.display = 'block';
+      style.marginInlineStart = '0';
+      style.marginBlockStart = '0.2em';
+    }
+    if (!fits(span)) style.display = 'none';
+  }
+
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    if (!translations.size) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      for (const [span, { css }] of translations) {
+        if (!span.isConnected) translations.delete(span);
+        else if (span.style.cssText !== css) span.style.cssText = css;
+      }
+      for (const [span, { mode }] of translations) {
+        position(span, mode);
+      }
+    }, 150);
+  });
+
+  function display({ el, anchor, nodes, links, codes, bold }, text, lang, settings) {
+    if (!el.isConnected || anchor.parentNode !== el ||
+        nodes.some(([node, value]) => !el.contains(node) || node.nodeValue !== value)) return;
+    const translation = document.createElement('span');
+    translation.className = 'plamo-translation notranslate';
+    translation.lang = lang;
+    translation.dir = 'auto';
+    const heading = el.closest(HEADING);
+    const mode = layout(el, heading, settings);
+    const style = translation.style;
+    style.cssText = 'font:inherit;color:inherit;overflow-wrap:anywhere;text-transform:none;box-sizing:border-box;min-width:0;max-width:100%;white-space:normal';
+    style.fontSize = (settings.size ?? '100') + '%';
+    if (lang === 'ko') style.wordBreak = 'keep-all';
+    if (mode === 'label' || mode === 'heading') {
+      style.display = 'inline';
+      style.marginInlineStart = mode === 'label' ? '0.35em' : '0.55em';
+      if (mode === 'label') {
+        style.whiteSpace = 'nowrap';
+        style.flexShrink = '0';
+      }
+    } else {
+      style.display = 'block';
+      if (mode === 'ellipsis') {
+        style.cssText += 'contain:inline-size;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      } else {
+        style.marginBlockStart = heading ? '0.2em' : (settings.gap ?? '0.45') + 'em';
+      }
+    }
+    // 모델 출력은 텍스트로만 사용하고 주소와 코드 원문은 페이지에서 가져온다.
+    let offset = 0;
+    for (const match of text.matchAll(/\[([^\]]+)\]\((\d+)\)|\*\*(.+?)\*\*|`([^`]+)`/g)) {
+      const [, label, number, strong, code] = match;
+      const href = links[Number(number) - 1];
+      if ((label && !href) || (strong && !bold) || (code && !codes.length)) continue;
+      const inline = document.createElement(label ? 'a' : strong ? 'strong' : 'code');
+      if (label) inline.href = href;
+      inline.textContent = label || strong || (codes.length === 1 ? codes[0] : code);
+      translation.append(text.slice(offset, match.index), inline);
+      offset = match.index + match[0].length;
+    }
+    translation.append(text.slice(offset));
+    if (translation.textContent.trim() === nodes.map(([, value]) => value).join('').trim()) return;
+    if (mode === 'ellipsis') translation.title = translation.textContent;
+    anchor.after(translation);
+    translations.set(translation, { mode, css: style.cssText });
+    position(translation, mode);
+  }
+
+  async function start({ lang, source, settings = {} }) {
+    restore();
+    const run = generation;
+    const jobs = collect(settings);
+    if (!jobs.length) return show('번역할 텍스트가 없습니다.', true);
+    show('번역 준비 중…');
+    const res = await chrome.runtime.sendMessage({ type: 'ensure-offscreen' });
+    if (run !== generation) return;
+    if (res?.error) throw new Error(res.error);
+    port = chrome.runtime.connect({ name: 'plamo-translate' });
+    let done = 0;
+    let failed = 0;
+    port.onDisconnect.addListener(() => {
+      if (run === generation) show('번역 엔진과 연결이 끊어졌습니다. 다시 시도하세요.');
+    });
+    port.onMessage.addListener((msg) => {
+      if (run !== generation) return;
+      if (msg.type === 'status') return show(msg.text);
+      if (msg.type === 'fatal') {
+        port.disconnect();
+        return show(`모델을 불러오지 못했습니다: ${msg.error}`);
+      }
+      if (msg.text) display(jobs[msg.id], msg.text, lang, settings);
+      else failed++;
+      const count = `${++done}/${jobs.length}${msg.backend ? ` (${msg.backend})` : ''}`;
+      if (done < jobs.length) return show(`번역 중 ${count}`);
+      port.disconnect();
+      show(failed ? `번역 오류 ${failed}건 (${count})` : `번역 완료 ${count}`, true);
+    });
+    jobs.forEach(({ text }, id) => port.postMessage({ id, text, lang, source }));
+  }
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === 'plamo-translate') start(msg).catch((e) => show(`오류: ${e?.message ?? e}`));
+    if (msg?.type === 'plamo-restore') {
+      restore();
+      show('원문만 표시합니다.', true);
+    }
+  });
+})();

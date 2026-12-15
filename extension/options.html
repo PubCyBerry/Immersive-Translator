@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>PLaMo Translator 설정</title>
+<link rel="stylesheet" href="ui.css">
+<body class="options">
+<main>
+  <h1><span class="mark" aria-hidden="true">文</span>PLaMo Translator 설정</h1>
+  <p>변경 사항은 자동으로 저장되며 다음 번역부터 적용됩니다.</p>
+  <form>
+    <fieldset>
+      <legend>모델 준비</legend>
+      <label>로드 방식
+        <select name="preload">
+          <option value="ready">시작할 때 미리 로드</option>
+          <option value="idle">번역할 때 로드</option>
+        </select>
+      </label>
+      <p>미리 로드하면 첫 다운로드 이후 Edge를 시작할 때 모델을 준비하고 GPU 메모리를 계속 사용합니다. 번역할 때 로드하면 10분 동안 사용하지 않은 모델을 해제합니다.</p>
+    </fieldset>
+    <fieldset>
+      <legend>번역 범위</legend>
+      <label>페이지 영역
+        <select name="scope">
+          <option value="main">본문 우선</option>
+          <option value="page">주변 영역 포함</option>
+        </select>
+      </label>
+      <p>본문 우선은 문서와 README에 집중합니다. 주변 영역을 포함하면 사이드바와 목차도 번역합니다. 탐색 메뉴, 버튼, 코드 블록은 제외합니다.</p>
+      <label>표 내용
+        <select name="tables">
+          <option value="show">번역</option>
+          <option value="skip">원문만 보기</option>
+        </select>
+      </label>
+    </fieldset>
+    <fieldset>
+      <legend>번역문 표시</legend>
+      <label>제목 배치
+        <select name="headings">
+          <option value="auto">공간에 맞게 자동</option>
+          <option value="below">항상 원문 아래</option>
+          <option value="skip">원문만 보기</option>
+        </select>
+      </label>
+      <label>번역문 글자 크기
+        <select name="size">
+          <option value="85">85%</option>
+          <option value="90">90%</option>
+          <option value="100" selected>원문과 동일</option>
+          <option value="110">110%</option>
+          <option value="120">120%</option>
+        </select>
+      </label>
+      <label>본문과 번역문 사이 간격
+        <select name="gap">
+          <option value="0.2">좁게</option>
+          <option value="0.45" selected>보통</option>
+          <option value="0.8">넓게</option>
+        </select>
+      </label>
+    </fieldset>
+    <div class="bottom"><span role="status"></span><button type="reset">기본값 복원</button></div>
+  </form>
+</main>
+<script src="options.js"></script>
+</body>
+</html>
