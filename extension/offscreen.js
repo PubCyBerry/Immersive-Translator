@@ -20,11 +20,11 @@ let active = 0;
 let parallel;
 let gpuLayers = 0;
 let model;
+// 지금 번역에 쓰는 엔진. 불러오는 중이거나 버린 뒤에는 비어 있다.
+let current;
 const pending = [];
 let reserved = 0;
 let idleTimer;
-let gpuFailedAt = 0;
-let cpuOnly = false;
 
 function touch() {
   clearTimeout(idleTimer);
@@ -87,7 +87,7 @@ function loadModel(cachedFile) {
     const file = cachedFile ?? await modelFile();
     broadcast({ type: 'status', text: '모델 로드 중…' });
     const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
-    const profile = hardware(cpuOnly ? null : adapter, navigator.hardwareConcurrency);
+    const profile = hardware(adapter, navigator.hardwareConcurrency);
     let wllama;
     for (const config of [profile, { context: 8192, slots: 1 }]) {
       wllama = runtime();
@@ -112,47 +112,42 @@ function loadModel(cachedFile) {
     for (const part of pending) part.cost = Math.min(part.cost, CONTEXT);
     // llama.cpp는 GPU를 못 잡으면 조용히 CPU로 실행하므로 로드 로그로 확인한다.
     wllama.backend = gpuLayers > 0 ? 'WebGPU' : 'CPU';
+    // 엔진을 버리면 실행 중이던 요청은 답을 받지 못하므로, 버렸다는 사실을 이 promise로 알려 기다림을 끝낸다.
+    wllama.gone = new Promise((_, reject) => (wllama.drop = reject));
+    wllama.gone.catch(() => {});
     // 첫 번역에 필요한 GPU 연산도 사용자가 요청하기 전에 준비한다.
     if (cachedFile && !ports.size && gpuLayers) {
-      await translate(wllama, { text: 'Please open the project dashboard.', lang: 'ko' });
+      try {
+        await translate(wllama, { text: 'Please open the project dashboard.', lang: 'ko' });
+      } catch (e) {
+        await wllama.exit().catch(console.warn);
+        throw e;
+      }
     }
+    current = wllama;
+    setTimeout(drain);
     return wllama;
   })().catch((e) => {
     model = undefined;
+    // 엔진을 기다리던 요청은 같은 이유로 모두 실패하므로 탭마다 한 번만 알리고 비운다.
+    for (const part of [...pending]) part.fail(e);
     throw e;
   }).finally(() => (loading = ''));
   return model;
 }
 
-// GPU 장치를 잃었거나 worker가 종료된 엔진은 다시 쓸 수 없으므로 버린다. 다음 요청이 새 엔진을 불러온다.
-// GPU에서 10분 안에 다시 실패하면 이 문서가 닫힐 때까지 CPU로 실행한다.
+// GPU 장치를 잃었거나 worker가 종료된 엔진은 다시 쓸 수 없으므로 버린다. 그 엔진에서 실행 중이던 요청은 답을 받지
+// 못하므로 drop으로 기다림을 끝낸다. 기다리는 요청이 있으면 drain이 새 엔진을 불러온다.
 function discard(wllama, error) {
-  wllama.discarded ??= (async () => {
-    console.warn('번역 엔진을 다시 불러옵니다.', error);
-    if (wllama.backend === 'WebGPU') {
-      const now = performance.now();
-      cpuOnly = gpuFailedAt > 0 && now - gpuFailedAt < 10 * 60_000;
-      gpuFailedAt = now;
-    }
-    model = undefined;
-    await Promise.race([wllama.exit().catch(console.warn), new Promise(resolve => setTimeout(resolve, 2000))]);
-  })();
-  return wllama.discarded;
+  if (wllama.discarded) return;
+  wllama.discarded = true;
+  console.warn('번역 엔진을 다시 불러옵니다.', error);
+  current = model = undefined;
+  wllama.drop(error);
+  wllama.exit().catch(console.warn);
+  drain();
+  preload();
 }
-
-// 엔진이 실패한 요청은 새 엔진에서 한 번만 다시 시도한다. 모델이 요청을 거절한 경우는 다시 해도 같다.
-async function attempt(job, signal) {
-  const wllama = await loadModel();
-  try {
-    return [await translate(wllama, job, signal), wllama.backend];
-  } catch (e) {
-    if (signal?.aborted || e instanceof WllamaError || e instanceof LengthError) throw e;
-    await discard(wllama, e);
-    const fresh = await loadModel();
-    return [await translate(fresh, job, signal), fresh.backend];
-  }
-}
-
 // 최초 다운로드는 사용자가 번역을 요청한 경우에만 시작한다.
 async function preload() {
   touch();
@@ -174,14 +169,20 @@ window.addEventListener('storage', event => {
 const clean = (s) => s.replaceAll('<|plamo:', '<|plamo :');
 
 function drain() {
+  // 엔진을 불러오는 동안에는 새 엔진이 한 번에 처리할 수 있는 양을 모르므로 시작하지 않는다.
+  if (!current) {
+    if (pending.length) loadModel().catch(() => {});
+    return;
+  }
   while (active < parallel && pending.length) {
     const next = take(pending, CONTEXT - reserved, performance.now());
     if (!next) break;
-    reserved += next.cost;
+    const { cost } = next;
+    reserved += cost;
     active++;
     next.run().finally(() => {
       active--;
-      reserved -= next.cost;
+      reserved -= cost;
       drain();
     });
   }
@@ -198,10 +199,10 @@ async function translate(wllama, { text, lang, source = '', context = '' }, abor
 
   abortSignal?.throwIfAborted();
   const start = performance.now();
-  const res = await wllama.createCompletion({
+  const res = await Promise.race([wllama.gone, wllama.createCompletion({
     prompt: `${head}<|plamo:tag|>input${inputLang}<|plamo:msg|>${clean(text)}<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>${lang}<|plamo:msg|>`,
     max_tokens: maxTokens(text.length), abortSignal, temperature: 0, stop: STOP,
-  });
+  })]);
   const tokens = res.usage?.completion_tokens;
   if (tokens >= 8 && PARALLEL > 1) {
     const sample = 1000 * tokens * Math.max(1, active) / (performance.now() - start);
@@ -225,17 +226,19 @@ let warmUntil = 0;
 let warming = false;
 async function warm() {
   warmUntil = performance.now() + 1500;
-  if (warming || !model) return;
+  const wllama = current;
+  if (warming || !wllama) return;
   warming = true;
-  let wllama;
   try {
-    wllama = await model;
-    while (gpuLayers && !active && !pending.length && performance.now() < warmUntil) {
-      await wllama.createCompletion({ prompt: '<|plamo:tag|>', max_tokens: 1, temperature: 0 });
+    while (current === wllama && gpuLayers && !active && !pending.length && performance.now() < warmUntil) {
+      await Promise.race([wllama.gone, wllama.createCompletion({ prompt: '<|plamo:tag|>', max_tokens: 1, temperature: 0 })]);
     }
   } catch (e) {
     // 엔진이 멈춘 것을 여기서 먼저 알았으면 번역을 누르기 전에 다시 불러온다.
-    if (wllama && !(e instanceof WllamaError)) discard(wllama, e).then(preload);
+    if (!(e instanceof WllamaError)) {
+      discard(wllama, e);
+      loadModel().catch(() => {});
+    }
   } finally {
     warming = false;
   }
@@ -258,14 +261,24 @@ chrome.runtime.onConnect.addListener(port => {
   const controller = new AbortController();
   const { signal } = controller;
   const requests = new Map();
-  let ready;
+  let greeted = false;
+  let failed = false;
   let first = true;
-  port.onDisconnect.addListener(() => {
-    controller.abort();
+  const forget = () => {
     for (let i = pending.length - 1; i >= 0; i--) {
       if (pending[i].signal === signal) pending.splice(i, 1);
     }
     requests.clear();
+  };
+  const fail = e => {
+    forget();
+    if (failed || signal.aborted) return;
+    failed = true;
+    port.postMessage({ type: 'fatal', error: String(e?.message ?? e) });
+  };
+  port.onDisconnect.addListener(() => {
+    controller.abort();
+    forget();
     ports.delete(port);
     drain();
   });
@@ -282,12 +295,9 @@ chrome.runtime.onConnect.addListener(port => {
         !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
       return port.postMessage({ id, error: '잘못된 번역 요청' });
     }
-    if (!ready && loading) port.postMessage({ type: 'status', text: loading });
-    ready ??= loadModel().catch(e => {
-      if (!signal.aborted) port.postMessage({ type: 'fatal', error: String(e?.message ?? e) });
-    });
-    const wllama = await ready;
-    if (!wllama || signal.aborted) return;
+    if (!greeted && loading) port.postMessage({ type: 'status', text: loading });
+    greeted = true;
+    if (failed || !(await loadModel().catch(fail)) || signal.aborted) return;
     const key = JSON.stringify([source, lang, text, context]);
     const rank = job.rank ?? 1;
     const same = requests.get(key);
@@ -300,35 +310,38 @@ chrome.runtime.onConnect.addListener(port => {
     const request = { ids: [id], parts: [] };
     requests.set(key, request);
     let remaining = pieces.length;
-    let used;
     const results = [];
     for (const [index, piece] of pieces.entries()) {
       const estimate = 128 + encoder.encode(clean(context + piece)).length + maxTokens(piece.length);
       const solo = first && pieces.length === 1 && estimate <= 1024 && rank <= 1;
       const cost = solo ? CONTEXT : Math.min(CONTEXT, Math.max(Math.floor(CONTEXT / PARALLEL), estimate));
       first = false;
-      const part = { cost, rank, time: performance.now(), signal, run: () => run(index, piece) };
+      const part = { cost, rank, time: performance.now(), signal, fail, run: () => run(index, piece, part) };
       request.parts.push(part);
       pending.push(part);
     }
     drain();
 
-    async function run(index, piece) {
+    async function run(index, piece, part) {
       if (requests.get(key) !== request) return;
+      const wllama = current;
       try {
-        const [output, backend] = await attempt({ lang, source, context, text: piece }, signal);
-        results[index] = output;
-        used = backend;
+        results[index] = await translate(wllama, { lang, source, context, text: piece }, signal);
         if (signal.aborted || requests.get(key) !== request || --remaining > 0) return;
         const result = results.join(' ');
         const warning = validate(text, result, lang);
         requests.delete(key);
-        for (const id of request.ids) port.postMessage({ id, text: result, warning, backend: used });
+        for (const id of request.ids) port.postMessage({ id, text: result, warning, backend: wllama.backend });
       } catch (e) {
         if (signal.aborted || requests.get(key) !== request) return;
+        // 엔진이 멈춰서 실패한 요청은 새 엔진에서 한 번만 다시 시도한다. 모델이 요청을 거절한 경우는 다시 해도 같다.
+        if (!part.retried && !(e instanceof WllamaError) && !(e instanceof LengthError)) {
+          part.retried = true;
+          pending.push(part);
+          return discard(wllama, e);
+        }
         requests.delete(key);
-        for (const id of request.ids) port.postMessage({ id, error: String(e?.message ?? e) });
-      } finally {
+        for (const id of request.ids) port.postMessage({ id, error: String(e?.message ?? e) });      } finally {
         touch();
       }
     }
