@@ -1,6 +1,7 @@
 import { Wllama } from './vendor/wllama/wllama.js';
 
 import { hardware, concurrency } from './hardware.js';
+import { preferences, selectionTitle } from './languages.js';
 import { take, chunks } from './queue.js';
 
 import { validate } from './validation.js';
@@ -173,6 +174,13 @@ async function translate(wllama, { text, lang, source = '', context = '' }, abor
   if (res.choices[0].finish_reason === 'length') throw new Error('번역 길이 제한');
   return res.choices[0].text.trim();
 }
+
+// 서비스 워커는 팝업에 저장된 localStorage에 직접 접근할 수 없다.
+chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
+  if (msg?.type !== 'plamo-preferences') return;
+  const prefs = preferences();
+  respond({ ...prefs, title: selectionTitle(prefs.lang) });
+});
 
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'plamo-translate') return;
