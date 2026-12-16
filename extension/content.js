@@ -13,6 +13,7 @@
   let stopPage;
 
   function show(text, autoHide) {
+    if (autoHide && mounts.length) flushMounts();
     if (!toast) {
       toast = document.createElement('div');
       toast.className = 'notranslate';
@@ -106,6 +107,7 @@
     stopPage = undefined;
     port?.disconnect();
     port = undefined;
+    mounts.length = 0;
     for (const translation of translations.keys()) translation.remove();
     translations.clear();
   }
@@ -146,16 +148,36 @@
     return true;
   }
 
-  function position(span, mode) {
-    const el = span.parentElement;
-    const style = span.style;
-    if (mode === 'heading' && (span.getClientRects().length > 1 ||
-        span.getBoundingClientRect().top > el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).fontSize))) {
-      style.display = 'block';
-      style.marginInlineStart = '0';
-      style.marginBlockStart = '0.2em';
+  function position(spans) {
+    const wrap = spans.filter(span => {
+      if (translations.get(span).mode !== 'heading') return false;
+      const el = span.parentElement;
+      return span.getClientRects().length > 1 ||
+        span.getBoundingClientRect().top > el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).fontSize);
+    });
+    for (const span of wrap) {
+      span.style.display = 'block';
+      span.style.marginInlineStart = '0';
+      span.style.marginBlockStart = '0.2em';
     }
-    if (!fits(span)) style.display = 'none';
+    for (const span of spans.filter(span => !fits(span))) span.style.display = 'none';
+  }
+
+  const mounts = [];
+  let paint;
+
+  function flushMounts() {
+    cancelAnimationFrame(paint);
+    paint = undefined;
+    const spans = [];
+    for (const { el, anchor, nodes, translation, mode } of mounts.splice(0)) {
+      if (!el.isConnected || anchor.parentNode !== el ||
+          nodes.some(([node, value]) => !el.contains(node) || node.nodeValue !== value)) continue;
+      anchor.after(translation);
+      translations.set(translation, { mode, css: translation.style.cssText });
+      spans.push(translation);
+    }
+    position(spans);
   }
 
   let resizeTimer;
@@ -167,9 +189,7 @@
         if (!span.isConnected) translations.delete(span);
         else if (span.style.cssText !== css) span.style.cssText = css;
       }
-      for (const [span, { mode }] of translations) {
-        position(span, mode);
-      }
+      position([...translations.keys()]);
     }, 150);
   });
 
@@ -216,9 +236,8 @@
     translation.append(text.slice(offset));
     if (translation.textContent.trim() === nodes.map(([, value]) => value).join('').trim()) return;
     if (mode === 'ellipsis') translation.title = translation.textContent;
-    anchor.after(translation);
-    translations.set(translation, { mode, css: style.cssText });
-    position(translation, mode);
+    mounts.push({ el, anchor, nodes, translation, mode });
+    paint ??= requestAnimationFrame(flushMounts);
   }
 
   async function start({ lang, source, settings = {} }) {
