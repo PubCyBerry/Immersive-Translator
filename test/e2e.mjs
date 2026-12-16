@@ -350,6 +350,23 @@ try {
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
 
+  // 설정에서 CPU를 고르면 GPU가 있어도 CPU로 실행하고, 자동으로 되돌리면 다시 GPU로 실행한다.
+  await page.locator('article').evaluate(article => {
+    article.innerHTML = '<p>Please check your settings.</p><p>The meeting will start tomorrow.</p>';
+  });
+  for (const [device, backend] of [['cpu', /\(CPU\)/], ['auto', /\(WebGPU\)/]]) {
+    await settings.selectOption('[name="device"]', device);
+    await clickPopup('#translate');
+    await waitForTranslation(120_000);
+    assert.match(await toast.textContent(), backend);
+    assert.equal(await translations.count(), 2);
+    await clickPopup('#restore');
+    await translations.first().waitFor({ state: 'detached' });
+  }
+  await page.locator('article').evaluate((article, texts) => {
+    article.replaceChildren(...texts.map(text => Object.assign(document.createElement('p'), { textContent: text })));
+  }, paragraphs);
+
   // GPU 프로세스가 종료돼 장치를 잃어도 엔진을 다시 불러와 번역한다.
   const browser = await context.newCDPSession(page);
   await browser.send('Browser.crashGpuProcess');
