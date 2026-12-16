@@ -3,7 +3,7 @@
   "name": "PLaMo Translator",
   "version": "0.3.3",
   "description": "PLaMo 3 Translate 0.8B를 브라우저 안에서 WebGPU로 실행해 웹페이지를 번역합니다. Built with PLaMo.",
-  "minimum_chrome_version": "124",
+  "minimum_chrome_version": "137",
   "permissions": ["activeTab", "scripting", "offscreen", "contextMenus"],
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "PLaMo Translator", "default_popup": "popup.html" },

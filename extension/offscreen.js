@@ -22,6 +22,8 @@ let gpuLayers = 0;
 let model;
 // 지금 번역에 쓰는 엔진. 불러오는 중이거나 버린 뒤에는 비어 있다.
 let current;
+// 엔진을 불러올 때 적용한 실행 장치 설정
+let device;
 const pending = [];
 let reserved = 0;
 let idleTimer;
@@ -87,9 +89,11 @@ function loadModel(cachedFile) {
     const file = cachedFile ?? await modelFile();
     broadcast({ type: 'status', text: '모델 로드 중…' });
     const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
-    const profile = hardware(adapter, navigator.hardwareConcurrency);
+    const cores = navigator.hardwareConcurrency;
+    const cpu = hardware(null, cores);
+    const profile = hardware(adapter, cores, (device = localStorage.device));
     let wllama;
-    for (const config of [profile, { context: 8192, slots: 1 }]) {
+    for (const config of profile.gpu ? [profile, cpu] : [cpu]) {
       wllama = runtime();
       CONTEXT = config.context;
       parallel = PARALLEL = config.slots;
@@ -97,17 +101,17 @@ function loadModel(cachedFile) {
       gpuLayers = 0;
       try {
         await wllama.loadModel([file], {
-          n_ctx: CONTEXT, n_parallel: PARALLEL, cont_batching: true,
-          n_gpu_layers: PARALLEL > 1 ? 99999 : 0, swa_full: true, ctx_shift: false,
+          n_ctx: CONTEXT, n_parallel: PARALLEL, cont_batching: true, n_threads: config.threads,
+          n_gpu_layers: config.gpu ? 99999 : 0, swa_full: true, ctx_shift: false,
         });
         break;
       } catch (e) {
         await wllama.exit().catch(console.warn);
-        if (PARALLEL === 1) throw e;
+        if (!config.gpu) throw e;
         console.warn('GPU 초기화 실패, CPU로 재시도', e);
       }
     }
-    if (!gpuLayers) parallel = PARALLEL = 1;
+    if (!gpuLayers) parallel = PARALLEL = Math.min(PARALLEL, cpu.slots);
     // 이전 엔진의 크기로 계산해 둔 대기 요청이 새 엔진에 들어가지 못하는 일이 없게 한다.
     for (const part of pending) part.cost = Math.min(part.cost, CONTEXT);
     // llama.cpp는 GPU를 못 잡으면 조용히 CPU로 실행하므로 로드 로그로 확인한다.
@@ -161,7 +165,15 @@ async function preload() {
 }
 
 preload();
+
+// 실행 장치 설정을 바꾸면 쓰던 엔진을 버려 새 설정으로 다시 불러오게 한다.
+async function restart() {
+  const wllama = await model?.catch(() => {});
+  if (wllama && (device === 'cpu') !== (localStorage.device === 'cpu')) discard(wllama, '실행 장치 설정 변경');
+}
+
 window.addEventListener('storage', event => {
+  if (event.key === 'device' || event.key === null) restart();
   if (event.key === 'preload' || event.key === null) preload();
 });
 

@@ -17,6 +17,13 @@
         </select>
       </label>
       <p>미리 로드하면 첫 다운로드 이후 Edge를 시작할 때 모델을 준비하고 GPU 메모리를 계속 사용합니다. 번역할 때 로드하면 10분 동안 사용하지 않은 모델을 해제합니다.</p>
+      <label>실행 장치
+        <select name="device">
+          <option value="auto">자동 (GPU 우선)</option>
+          <option value="cpu">CPU만 사용</option>
+        </select>
+      </label>
+      <p>자동은 쓸 수 있는 GPU가 있으면 GPU로, 없으면 CPU로 실행합니다. 내장 GPU에서 번역이 느리거나 오류가 나면 CPU만 사용을 고르세요. 바꾸면 모델을 다시 불러옵니다.</p>
     </fieldset>
     <fieldset>
       <legend>번역 범위</legend>
