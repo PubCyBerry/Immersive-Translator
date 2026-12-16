@@ -195,7 +195,9 @@
   }, true);
 
   // 우클릭 메뉴에서 항목을 고르는 동안 번역 엔진을 깨워 둔다. 이 스크립트는 한 번 번역한 탭에만 있다.
-  document.addEventListener('contextmenu', () => {
+  // 페이지가 만들어 낸 이벤트로는 GPU를 쓰지 않는다.
+  document.addEventListener('contextmenu', event => {
+    if (!event.isTrusted) return;
     try {
       chrome.runtime.sendMessage({ type: 'plamo-warm' }).catch(() => {});
     } catch {
