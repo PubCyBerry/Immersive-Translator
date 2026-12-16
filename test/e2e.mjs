@@ -71,9 +71,9 @@ try {
     return start;
   }
 
-  async function waitForTranslation() {
+  async function waitForTranslation(timeout = 30_000) {
     await page.waitForFunction(() =>
-      document.querySelector('div.notranslate[role=status]')?.textContent.includes('번역 완료'));
+      document.querySelector('div.notranslate[role=status]')?.textContent.includes('번역 완료'), null, { timeout });
   }
 
   const started = Date.now();
@@ -347,6 +347,26 @@ try {
     assert.ok(text.includes(String(2100 + (i % 27))), text);
     assert.equal(text, results[1 + (i % 27)]);
   }
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+
+  // GPU 프로세스가 종료돼 장치를 잃어도 엔진을 다시 불러와 번역한다.
+  const browser = await context.newCDPSession(page);
+  await browser.send('Browser.crashGpuProcess');
+  await page.waitForTimeout(3000);
+  await clickPopup('#translate');
+  await waitForTranslation();
+  assert.equal(await translations.count(), paragraphs.length);
+  assert.match(await toast.textContent(), /WebGPU/);
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+
+  // 번역이 실행 중일 때 장치를 잃어도 실행 중이던 문단까지 모두 번역한다.
+  await clickPopup('#translate');
+  await browser.send('Browser.crashGpuProcess');
+  await waitForTranslation(180_000);
+  assert.equal(await translations.count(), paragraphs.length);
+  console.log('실행 중 종료 뒤', await toast.textContent());
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
   console.log('PASS');
