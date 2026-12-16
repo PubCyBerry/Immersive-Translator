@@ -119,6 +119,7 @@ try {
   assert.equal(source, original, '번역 중에도 원문과 링크 보존');
   assert.match(last, /WebGPU/, `GPU로 실행되지 않음: ${last}`);
 
+  assert.equal(await page.locator('.plamo-translation:visible').count(), ids.length, '완료 전에 모든 번역문 배치');
   const first = await translations.first().elementHandle();
   await clickPopup('#translate');
   await page.waitForFunction((node) => !node.isConnected, first);
