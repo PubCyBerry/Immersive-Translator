@@ -349,6 +349,17 @@ try {
   }
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
+
+  // GPU 프로세스가 종료돼 장치를 잃어도 엔진을 다시 불러와 번역한다.
+  const browser = await context.newCDPSession(page);
+  await browser.send('Browser.crashGpuProcess');
+  await page.waitForTimeout(3000);
+  await clickPopup('#translate');
+  await waitForTranslation();
+  assert.equal(await translations.count(), paragraphs.length);
+  assert.match(await toast.textContent(), /WebGPU/);
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
   console.log('PASS');
 } finally {
   await context.close();

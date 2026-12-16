@@ -1,4 +1,4 @@
-import { Wllama } from './vendor/wllama/wllama.js';
+import { Wllama, WllamaError } from './vendor/wllama/wllama.js';
 
 import { hardware, concurrency } from './hardware.js';
 import { preferences, selectionTitle } from './languages.js';
@@ -23,6 +23,8 @@ let model;
 const pending = [];
 let reserved = 0;
 let idleTimer;
+let gpuFailedAt = 0;
+let cpuOnly = false;
 
 function touch() {
   clearTimeout(idleTimer);
@@ -32,8 +34,11 @@ function touch() {
   }, IDLE_MS);
 }
 
+// 모델을 불러오는 도중에 연결된 탭에도 진행 상태를 알려 준다.
+let loading = '';
 function broadcast(msg) {
   touch();
+  if (msg.type === 'status') loading = msg.text;
   for (const port of ports) port.postMessage(msg);
 }
 
@@ -82,7 +87,7 @@ function loadModel(cachedFile) {
     const file = cachedFile ?? await modelFile();
     broadcast({ type: 'status', text: '모델 로드 중…' });
     const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
-    const profile = hardware(adapter, navigator.hardwareConcurrency);
+    const profile = hardware(cpuOnly ? null : adapter, navigator.hardwareConcurrency);
     let wllama;
     for (const config of [profile, { context: 8192, slots: 1 }]) {
       wllama = runtime();
@@ -103,6 +108,8 @@ function loadModel(cachedFile) {
       }
     }
     if (!gpuLayers) parallel = PARALLEL = 1;
+    // 이전 엔진의 크기로 계산해 둔 대기 요청이 새 엔진에 들어가지 못하는 일이 없게 한다.
+    for (const part of pending) part.cost = Math.min(part.cost, CONTEXT);
     // llama.cpp는 GPU를 못 잡으면 조용히 CPU로 실행하므로 로드 로그로 확인한다.
     wllama.backend = gpuLayers > 0 ? 'WebGPU' : 'CPU';
     // 첫 번역에 필요한 GPU 연산도 사용자가 요청하기 전에 준비한다.
@@ -113,8 +120,37 @@ function loadModel(cachedFile) {
   })().catch((e) => {
     model = undefined;
     throw e;
-  });
+  }).finally(() => (loading = ''));
   return model;
+}
+
+// GPU 장치를 잃었거나 worker가 종료된 엔진은 다시 쓸 수 없으므로 버린다. 다음 요청이 새 엔진을 불러온다.
+// GPU에서 10분 안에 다시 실패하면 이 문서가 닫힐 때까지 CPU로 실행한다.
+function discard(wllama, error) {
+  wllama.discarded ??= (async () => {
+    console.warn('번역 엔진을 다시 불러옵니다.', error);
+    if (wllama.backend === 'WebGPU') {
+      const now = performance.now();
+      cpuOnly = gpuFailedAt > 0 && now - gpuFailedAt < 10 * 60_000;
+      gpuFailedAt = now;
+    }
+    model = undefined;
+    await Promise.race([wllama.exit().catch(console.warn), new Promise(resolve => setTimeout(resolve, 2000))]);
+  })();
+  return wllama.discarded;
+}
+
+// 엔진이 실패한 요청은 새 엔진에서 한 번만 다시 시도한다. 모델이 요청을 거절한 경우는 다시 해도 같다.
+async function attempt(job, signal) {
+  const wllama = await loadModel();
+  try {
+    return [await translate(wllama, job, signal), wllama.backend];
+  } catch (e) {
+    if (signal?.aborted || e instanceof WllamaError || e instanceof LengthError) throw e;
+    await discard(wllama, e);
+    const fresh = await loadModel();
+    return [await translate(fresh, job, signal), fresh.backend];
+  }
 }
 
 // 최초 다운로드는 사용자가 번역을 요청한 경우에만 시작한다.
@@ -152,6 +188,7 @@ function drain() {
 }
 
 const maxTokens = length => Math.min(2048, 64 + length * 6);
+class LengthError extends Error {}
 
 async function translate(wllama, { text, lang, source = '', context = '' }, abortSignal) {
   const inputLang = source ? `<|plamo:key|>lang<|plamo:val|>${source}` : '';
@@ -171,7 +208,7 @@ async function translate(wllama, { text, lang, source = '', context = '' }, abor
     rate = rate ? rate * 0.8 + sample * 0.2 : sample;
     parallel = concurrency(PARALLEL, rate);
   }
-  if (res.choices[0].finish_reason === 'length') throw new Error('번역 길이 제한');
+  if (res.choices[0].finish_reason === 'length') throw new LengthError('번역 길이 제한');
   return res.choices[0].text.trim();
 }
 
@@ -190,13 +227,15 @@ async function warm() {
   warmUntil = performance.now() + 1500;
   if (warming || !model) return;
   warming = true;
+  let wllama;
   try {
-    const wllama = await model;
+    wllama = await model;
     while (gpuLayers && !active && !pending.length && performance.now() < warmUntil) {
       await wllama.createCompletion({ prompt: '<|plamo:tag|>', max_tokens: 1, temperature: 0 });
     }
   } catch (e) {
-    console.debug('예열 중단', e);
+    // 엔진이 멈춘 것을 여기서 먼저 알았으면 번역을 누르기 전에 다시 불러온다.
+    if (wllama && !(e instanceof WllamaError)) discard(wllama, e).then(preload);
   } finally {
     warming = false;
   }
@@ -243,6 +282,7 @@ chrome.runtime.onConnect.addListener(port => {
         !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
       return port.postMessage({ id, error: '잘못된 번역 요청' });
     }
+    if (!ready && loading) port.postMessage({ type: 'status', text: loading });
     ready ??= loadModel().catch(e => {
       if (!signal.aborted) port.postMessage({ type: 'fatal', error: String(e?.message ?? e) });
     });
@@ -260,6 +300,7 @@ chrome.runtime.onConnect.addListener(port => {
     const request = { ids: [id], parts: [] };
     requests.set(key, request);
     let remaining = pieces.length;
+    let used;
     const results = [];
     for (const [index, piece] of pieces.entries()) {
       const estimate = 128 + encoder.encode(clean(context + piece)).length + maxTokens(piece.length);
@@ -275,12 +316,14 @@ chrome.runtime.onConnect.addListener(port => {
     async function run(index, piece) {
       if (requests.get(key) !== request) return;
       try {
-        results[index] = await translate(wllama, { lang, source, context, text: piece }, signal);
+        const [output, backend] = await attempt({ lang, source, context, text: piece }, signal);
+        results[index] = output;
+        used = backend;
         if (signal.aborted || requests.get(key) !== request || --remaining > 0) return;
         const result = results.join(' ');
         const warning = validate(text, result, lang);
         requests.delete(key);
-        for (const id of request.ids) port.postMessage({ id, text: result, warning, backend: wllama.backend });
+        for (const id of request.ids) port.postMessage({ id, text: result, warning, backend: used });
       } catch (e) {
         if (signal.aborted || requests.get(key) !== request) return;
         requests.delete(key);
