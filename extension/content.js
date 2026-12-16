@@ -225,7 +225,8 @@
     restore();
     const controller = new AbortController();
     const { signal } = controller;
-    const jobs = collect(settings);
+    let timer;
+    let jobs = [];
     const near = new Set();
     const sent = new Map();
     let opening, frame, backend, scrolling;
@@ -252,6 +253,40 @@
       }
       if (!frame) pump();
     }, { rootMargin: '60% 0px' });
+
+    function scan() {
+      const items = new Map(jobs.map(job => [job.nodes[0][0], job]));
+      const fresh = new Map();
+      const elements = new Set();
+      for (const job of collect(settings)) {
+        const key = job.nodes[0][0];
+        const old = items.get(key);
+        if (old && old.el === job.el && old.anchor === job.anchor && old.text === job.text &&
+            old.nodes.length === job.nodes.length && old.nodes.every(([n,v], i) => n === job.nodes[i][0] && v === job.nodes[i][1]) &&
+            old.context === job.context && old.links.join('\n') === job.links.join('\n') &&
+            (!old.span || old.span.parentElement === job.el)) {
+          fresh.set(key, old);
+          items.delete(key);
+        } else {
+          fresh.set(key, job);
+          viewport.observe(job.el);
+        }
+        elements.add(job.el);
+      }
+      for (const job of items.values()) {
+        job.removed = true;
+        if (job.span) {
+          job.span.remove();
+          translations.delete(job.span);
+        }
+        if (!elements.has(job.el)) {
+          viewport.unobserve(job.el);
+          near.delete(job.el);
+        }
+      }
+      jobs = [...fresh.values()];
+      schedule();
+    }
 
     function pump() {
       frame = 0;
@@ -316,11 +351,19 @@
       const job = sent.get(msg.id);
       if (!job) return;
       sent.delete(msg.id);
+      if (job.removed) {
+        total--;
+        return schedule();
+      }
       job.done = true;
       if (msg.text) display(job, msg.text, lang, settings);
       else failed++;
       backend = msg.backend ?? backend;
       done++;
+      if (msg.text) requestAnimationFrame(() => {
+        const span = job.anchor.nextSibling;
+        if (translations.has(span)) job.span = span;
+      });
       if (sent.size < 16) pump();
       const count = `${done}/${total}${backend ? ` (${backend})` : ''}`;
       if (sent.size) show(`번역 중 ${count}`);
@@ -331,6 +374,24 @@
       }
     }
 
+    let lastScan = performance.now();
+    const observer = new MutationObserver(records => {
+      const changed = records.some(r => {
+        if (r.target.parentElement?.closest(SKIP)) return false;
+        if (r.type === 'attributes') return !r.target.matches('.plamo-translation');
+        if (r.type === 'characterData') return true;
+        return [...r.addedNodes, ...r.removedNodes].some(n => !n.matches?.('.plamo-translation'));
+      });
+      if (changed) {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          lastScan = performance.now();
+          scan();
+        }, Math.max(0, Math.min(180, lastScan + 1200 - performance.now())));
+      }
+    });
+    observer.observe(document.body, { childList: true, characterData: true, subtree: true,
+      attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'open', 'href', 'data-state'] });
     window.addEventListener('scroll', () => {
       clearTimeout(scrolling);
       scrolling = setTimeout(() => {
@@ -341,12 +402,14 @@
     document.addEventListener('visibilitychange', schedule, { signal });
     stopPage = () => {
       controller.abort();
+      observer.disconnect();
+      clearTimeout(timer);
       clearTimeout(scrolling);
       cancelAnimationFrame(frame);
       viewport.disconnect();
       cancelPending();
     };
-    for (const job of jobs) viewport.observe(job.el);
+    scan();
     show(jobs.length ? '번역 준비 중…' : '번역할 텍스트가 없습니다.', true);
   }
 
