@@ -3,7 +3,7 @@
 웹페이지의 **원문과 번역문을 함께 보여주는 크롬 확장 프로그램**입니다. 경량 AI 모델이 브라우저에서 직접 실행되며 한국어, 영어, 일본어 등 53개 언어를 지원합니다.
 
 <p align="center">
-  <img src="docs/images/translation.gif" width="800" alt="우클릭 메뉴로 영어 문서를 번역하고 원문 보기로 돌아간 뒤, 드래그한 문장만 번역하는 모습"><br>
+  <img src="docs/images/translation.gif" width="800" alt="GitHub의 영어 README에서 우클릭 메뉴로 번역하고 원문 보기로 돌아간 뒤, 드래그한 문단만 번역하는 모습"><br>
   <em>실행 예시</em>
 </p>
 
