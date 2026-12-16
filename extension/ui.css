@@ -36,3 +36,16 @@ legend { font-weight: 700; color: var(--accent); padding: 0 5px; font-size: 16px
 .options select { width: 180px; }
 fieldset p { font-size: 13px; margin: 4px 0 14px; }
 .bottom span { color: var(--accent); }
+#pdf { width: 100%; margin-top: 10px; }
+
+.pdf { background: light-dark(#f1f5f4, #101714); }
+.pdf header, .pdf nav { display: flex; align-items:center; justify-content:center; gap: 14px; flex-wrap: wrap; padding: 14px; }
+.pdf header { background: Canvas; border-bottom: 1px solid var(--line); }
+.pdf main { max-width: 1500px; margin: auto; padding: 0 16px 32px; display: grid; grid-template-columns: 1fr 1fr; align-items:start; gap: 20px; }
+.pdf canvas, .pdf article { width: 100%; background: Canvas; border: 1px solid var(--line); border-radius: 8px; }
+.pdf article { padding: 12px 26px; line-height: 1.65; font-size: 16px; overflow-wrap:anywhere; min-width: 0; }
+.pdf canvas[hidden] + article { grid-column: 1 / -1; text-align:center; }
+.pdf .plamo-translation { color: var(--accent) !important; }
+.pdf #status { text-align:center; margin: 0 0 14px; }
+.pdf button:disabled { cursor:default; opacity:.55; }
+@media(max-width:760px) { .pdf main {grid-template-columns: 1fr;} }

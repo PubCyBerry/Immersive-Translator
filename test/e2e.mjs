@@ -216,6 +216,31 @@ try {
   }
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
+  const fixture = await context.newPage();
+  await fixture.setContent('<h1>Getting started</h1><p style="break-after:page">The meeting starts tomorrow.</p><p>Open project number 4545.</p>');
+  const buffer = await fixture.pdf();
+  await fixture.close();
+  const opened = context.waitForEvent('page');
+  await controller.click('#pdf');
+  const reader = await opened;
+  reader.on('pageerror', e=> console.log('PDF error', e));
+  await reader.waitForURL(/pdf\.html$/);
+  await reader.locator('#file').setInputFiles({name:'broken.pdf', mimeType:'application/pdf', buffer:Buffer.from('invalid')});
+  await reader.locator('#status').waitFor({timeout:5000});
+  assert.ok(await reader.locator('#translate').isDisabled());
+  await reader.locator('#file').setInputFiles({name:'example.pdf', mimeType:'application/pdf', buffer});
+  await reader.locator('#translate:enabled').waitFor({timeout:8000});
+  assert.equal(await reader.locator('#page').textContent(),'1 / 2');
+  assert.ok(await reader.locator('canvas').isVisible());
+  await reader.click('#translate');
+  assert.equal(await reader.locator('article p').count(),2);
+  await reader.waitForFunction(() => document.querySelectorAll('article .plamo-translation').length === 2);
+  assert.match(await reader.locator('article .plamo-translation').last().textContent(), /[가-힣]/);
+  await reader.click('#next');
+  await reader.waitForFunction(() => document.querySelector('article .plamo-translation')?.textContent.includes('4545'));
+  await reader.click('#restore');
+  assert.equal(await reader.locator('.plamo-translation').count(),0);
+  await reader.close();
   console.log('PASS');
 } finally {
   await context.close();

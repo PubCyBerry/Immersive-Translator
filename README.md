@@ -1,6 +1,6 @@
 # PLaMo Translator
 
-웹페이지의 **원문과 번역문을 함께 보여주는 크롬 확장 프로그램**입니다. 경량 AI 모델이 브라우저에서 직접 실행되며 한국어, 영어, 일본어 등 53개 언어를 지원합니다.
+웹페이지와 PDF의 **원문과 번역문을 함께 보여주는 크롬 확장 프로그램**입니다. 경량 AI 모델이 브라우저에서 직접 실행되며 한국어, 영어, 일본어 등 53개 언어를 지원합니다.
 
 <p align="center">
   <img src="docs/images/translation.gif" width="766" alt="영어 문단 아래에 한국어 번역문이 나타나고 원문 보기로 돌아가는 모습"><br>
@@ -42,6 +42,7 @@
 | 추론 엔진 | [wllama](extension/vendor/wllama), WebAssembly, WebGPU | 브라우저에서 모델 실행과 문단 병렬 처리 |
 | 브라우저 확장 | Manifest V3, Service Worker, Offscreen API | 현재 탭과 번역 엔진 연결 |
 | 사용자 화면 | JavaScript, HTML, CSS | 본문 추출, 원문과 번역문 표시, 언어 설정 |
+| PDF 뷰어 | [PDF.js 6.5.438](extension/vendor/pdfjs/LICENSE) | 로컬 PDF의 원본 페이지와 텍스트 번역을 나란히 표시 |
 
 ## 개발 및 테스트
 

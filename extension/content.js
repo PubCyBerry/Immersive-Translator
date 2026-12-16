@@ -1,7 +1,6 @@
 (() => {
   // 팝업이 누를 때마다 이 파일을 다시 주입한다.
   if (globalThis.__plamoTranslator) return;
-  globalThis.__plamoTranslator = true;
 
   const SKIP =
     'script,style,noscript,template,textarea,select,button,nav,footer,body>header,pre,svg,math,kbd,samp,' +
@@ -252,11 +251,13 @@
     jobs.forEach(({ text }, id) => port.postMessage({ id, text, lang, source }));
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  function handle(msg) {
     if (msg?.type === 'plamo-translate') start(msg).catch((e) => show(`오류: ${e?.message ?? e}`));
     if (msg?.type === 'plamo-restore') {
       restore();
       show('원문만 표시합니다.', true);
     }
-  });
+  }
+  globalThis.__plamoTranslator = handle;
+  chrome.runtime.onMessage.addListener(handle);
 })();
