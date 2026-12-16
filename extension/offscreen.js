@@ -138,10 +138,11 @@ function drain() {
 
 const maxTokens = length => Math.min(2048, 64 + length * 6);
 
-async function translate(wllama, { text, lang, source = '' }, abortSignal) {
+async function translate(wllama, { text, lang, source = '', context = '' }, abortSignal) {
   const inputLang = source ? `<|plamo:key|>lang<|plamo:val|>${source}` : '';
   const head = '<|plamo:tag|>dataset<|plamo:msg|>translation' +
-    '<|plamo:tag|>context<|plamo:msg|>고유명사는 번역하거나 음역하지 말고 원문 표기를 그대로 유지하세요.';
+    '<|plamo:tag|>context<|plamo:msg|>고유명사는 번역하거나 음역하지 말고 원문 표기를 그대로 유지하세요.' +
+    (context ? '\n' + clean(context) : '');
 
   abortSignal?.throwIfAborted();
   const res = await wllama.createCompletion({
@@ -178,8 +179,9 @@ chrome.runtime.onConnect.addListener(port => {
       }
       return;
     }
-    const { id, text, lang, source = '' } = job;
-    if (typeof text !== 'string' || !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
+    const { id, text, lang, source = '', context = '' } = job;
+    if (typeof text !== 'string' || typeof context !== 'string' || context.length > 256 ||
+        !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
       return port.postMessage({ id, error: '잘못된 번역 요청' });
     }
     ready ??= loadModel().catch(e => {
@@ -187,7 +189,7 @@ chrome.runtime.onConnect.addListener(port => {
     });
     const wllama = await ready;
     if (!wllama || signal.aborted) return;
-    const key = JSON.stringify([source, lang, text]);
+    const key = JSON.stringify([source, lang, text, context]);
     const rank = job.rank ?? 1;
     const same = requests.get(key);
     if (same) {
@@ -201,7 +203,7 @@ chrome.runtime.onConnect.addListener(port => {
     let remaining = pieces.length;
     const results = [];
     for (const [index, piece] of pieces.entries()) {
-      const estimate = 128 + encoder.encode(clean(piece)).length + maxTokens(piece.length);
+      const estimate = 128 + encoder.encode(clean(context + piece)).length + maxTokens(piece.length);
       const solo = first && pieces.length === 1 && estimate <= 1024 && rank <= 1;
       const cost = solo ? CONTEXT : Math.min(CONTEXT, Math.max(Math.floor(CONTEXT / PARALLEL), estimate));
       first = false;
@@ -214,7 +216,7 @@ chrome.runtime.onConnect.addListener(port => {
     async function run(index, piece) {
       if (requests.get(key) !== request) return;
       try {
-        results[index] = await translate(wllama, { lang, source, text: piece }, signal);
+        results[index] = await translate(wllama, { lang, source, context, text: piece }, signal);
         if (signal.aborted || requests.get(key) !== request || --remaining > 0) return;
         const result = results.join(' ');
         requests.delete(key);

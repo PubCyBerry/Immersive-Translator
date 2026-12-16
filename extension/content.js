@@ -29,6 +29,7 @@
 
   // 링크와 강조 안의 글도 같은 문단으로 묶되 중첩된 블록은 따로 번역한다.
   function collect(settings) {
+    let section = '', previous = '';
     const jobs = [];
     const focused = settings.scope !== 'page';
     const skip = SKIP + (focused ? ',aside,[role="complementary"],#toc,.toc,.sidebar,.table-of-contents' : '') +
@@ -61,8 +62,16 @@
           return value;
         }).join('').replace(/\s+/g, ' ').trim();
         if (prose) {
+          const heading = el.closest(HEADING);
+          if (heading) {
+            section = text;
+            previous = '';
+          }
+          const context = !heading && text.length <= 55
+            ? [document.title.slice(0, 64), section.slice(0, 80), previous.slice(-96)].filter(Boolean).join('\n') : '';
+          if (el.matches('p,blockquote') && text.length > 55) previous = text;
           const top = el.getBoundingClientRect().top;
-          jobs.push({ el, anchor, nodes, text, links, codes, bold, order: top < 0 ? top + 1e7 : top });
+          jobs.push({ el, anchor, nodes, text, links, codes, bold, context, order: top < 0 ? top + 1e7 : top });
         }
         nodes = [];
       }
@@ -302,7 +311,7 @@
         job.id = ++serial;
         total++;
         sent.set(job.id, job);
-        port.postMessage({ id: job.id, text: job.text, lang, source, rank: job.rank });
+        port.postMessage({ id: job.id, text: job.text, context: job.context, lang, source, rank: job.rank });
       }
     }
 
