@@ -10,7 +10,7 @@
   const HEADING = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
   const translations = new Map();
   let port, toast, hideTimer;
-  let generation = 0;
+  let stopPage;
 
   function show(text, autoHide) {
     if (!toast) {
@@ -102,7 +102,8 @@
   }
 
   function restore() {
-    generation++;
+    stopPage?.();
+    stopPage = undefined;
     port?.disconnect();
     port = undefined;
     for (const translation of translations.keys()) translation.remove();
@@ -222,34 +223,131 @@
 
   async function start({ lang, source, settings = {} }) {
     restore();
-    const run = generation;
+    const controller = new AbortController();
+    const { signal } = controller;
     const jobs = collect(settings);
-    if (!jobs.length) return show('번역할 텍스트가 없습니다.', true);
-    show('번역 준비 중…');
-    const res = await chrome.runtime.sendMessage({ type: 'ensure-offscreen' });
-    if (run !== generation) return;
-    if (res?.error) throw new Error(res.error);
-    port = chrome.runtime.connect({ name: 'plamo-translate' });
-    let done = 0;
-    let failed = 0;
-    port.onDisconnect.addListener(() => {
-      if (run === generation) show('번역 엔진과 연결이 끊어졌습니다. 다시 시도하세요.');
-    });
-    port.onMessage.addListener((msg) => {
-      if (run !== generation) return;
+    const near = new Set();
+    const sent = new Map();
+    let opening, frame, backend, scrolling;
+    let serial = 0, done = 0, failed = 0, total = 0;
+    let paused = false;
+    let lastY = scrollY;
+
+    function cancelPending() {
+      port?.disconnect();
+      port = undefined;
+      for (const job of sent.values()) job.id = undefined;
+      sent.clear();
+      total = done;
+    }
+
+    function schedule() {
+      if (!signal.aborted && !frame) frame = requestAnimationFrame(pump);
+    }
+
+    const viewport = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) near.add(entry.target);
+        else near.delete(entry.target);
+      }
+      if (!frame) pump();
+    }, { rootMargin: '60% 0px' });
+
+    function pump() {
+      frame = 0;
+      if (paused || signal.aborted || scrolling) return;
+      const down = scrollY >= lastY;
+      lastY = scrollY;
+      const waiting = [];
+      const ranks = [];
+      for (const job of jobs) {
+        if (job.done || !near.has(job.el)) continue;
+        const { top, bottom } = job.el.getBoundingClientRect();
+        job.rank = document.hidden ? 3 : top < innerHeight && bottom > 0 ? 1 :
+          (top >= innerHeight) === down ? 2 : 3;
+        if (job.id == null) waiting.push(job);
+        else ranks.push([job.id, job.rank]);
+      }
+      const visible = waiting.some(job => job.rank === 1);
+      const reading = ranks.some(([,rank]) => rank === 1);
+      if (sent.size && waiting.length && (!ranks.length || (visible && !reading))) cancelPending();
+      if (!waiting.length || opening) return;
+      if (!port) {
+        opening = true;
+        chrome.runtime.sendMessage({ type: 'ensure-offscreen' }).then(res => {
+          if (signal.aborted) return;
+          if (res?.error) throw new Error(res.error);
+          port = chrome.runtime.connect({ name: 'plamo-translate' });
+          port.onMessage.addListener(receive);
+          port.onDisconnect.addListener(() => {
+            if (!signal.aborted && sent.size) {
+              paused = true;
+              cancelPending();
+              show('번역 엔진과 연결이 끊어졌습니다. 다시 시도하세요.');
+            }
+            port = undefined;
+          });
+          opening = false;
+          pump();
+        }).catch(e => {
+          opening = false;
+          if (!signal.aborted) show('오류: ' + e.message);
+        });
+        return;
+      }
+      waiting.sort((a, b) => a.rank - b.rank || Number(!a.el.closest(HEADING)) - Number(!b.el.closest(HEADING)));
+      for (const job of waiting) {
+        if (sent.size >= 40 || ((visible || reading) && job.rank > 1)) break;
+        job.id = ++serial;
+        total++;
+        sent.set(job.id, job);
+        port.postMessage({ id: job.id, text: job.text, lang, source, rank: job.rank });
+      }
+    }
+
+    function receive(msg) {
+      if (signal.aborted) return;
       if (msg.type === 'status') return show(msg.text);
       if (msg.type === 'fatal') {
-        port.disconnect();
+        paused = true;
+        cancelPending();
         return show(`모델을 불러오지 못했습니다: ${msg.error}`);
       }
-      if (msg.text) display(jobs[msg.id], msg.text, lang, settings);
+      const job = sent.get(msg.id);
+      if (!job) return;
+      sent.delete(msg.id);
+      job.done = true;
+      if (msg.text) display(job, msg.text, lang, settings);
       else failed++;
-      const count = `${++done}/${jobs.length}${msg.backend ? ` (${msg.backend})` : ''}`;
-      if (done < jobs.length) return show(`번역 중 ${count}`);
-      port.disconnect();
-      show(failed ? `번역 오류 ${failed}건 (${count})` : `번역 완료 ${count}`, true);
-    });
-    jobs.forEach(({ text }, id) => port.postMessage({ id, text, lang, source }));
+      backend = msg.backend ?? backend;
+      done++;
+      if (sent.size < 16) pump();
+      const count = `${done}/${total}${backend ? ` (${backend})` : ''}`;
+      if (sent.size) show(`번역 중 ${count}`);
+      else {
+        port?.disconnect();
+        port = undefined;
+        show(failed ? `번역 오류 ${failed}건 (${count})` : `화면 번역 완료 ${count}`, true);
+      }
+    }
+
+    window.addEventListener('scroll', () => {
+      clearTimeout(scrolling);
+      scrolling = setTimeout(() => {
+        scrolling = undefined;
+        schedule();
+      }, 65);
+    }, { capture: true, passive: true, signal });
+    document.addEventListener('visibilitychange', schedule, { signal });
+    stopPage = () => {
+      controller.abort();
+      clearTimeout(scrolling);
+      cancelAnimationFrame(frame);
+      viewport.disconnect();
+      cancelPending();
+    };
+    for (const job of jobs) viewport.observe(job.el);
+    show(jobs.length ? '번역 준비 중…' : '번역할 텍스트가 없습니다.', true);
   }
 
   chrome.runtime.onMessage.addListener((msg) => {

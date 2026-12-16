@@ -182,7 +182,9 @@ try {
   assert.ok(await page.locator('#badge .plamo-translation').isVisible());
   assert.ok(await page.locator('#clip .plamo-translation').evaluate(el =>
     el.title === el.textContent && el.clientWidth <= el.parentElement.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
-  assert.ok(await page.locator('#scroll .plamo-translation').isVisible());
+  assert.equal(await page.locator('#scroll .plamo-translation').count(), 0);
+  await page.locator('#scroll').evaluate(el => el.scrollTop = el.scrollHeight);
+  await page.locator('#scroll .plamo-translation').waitFor({ timeout: 6000 });
   const rowText = page.locator('#row .plamo-translation');
   await rowText.waitFor({ state: 'visible' });
   await page.setViewportSize({ width: 540, height: 720 });
@@ -198,6 +200,7 @@ try {
     'Please check the project dashboard for the latest changes. '.repeat(8),
     ...Array.from({ length: 32 }, (_, i) => `Open project number ${2100 + (i % 27)}.`),
   ];
+  await page.setViewportSize({ width: 1280, height: 2400 });
   await page.locator('article').evaluate((article, texts) => {
     article.replaceChildren(...texts.map(text => Object.assign(document.createElement('p'), { textContent: text })));
   }, paragraphs);
