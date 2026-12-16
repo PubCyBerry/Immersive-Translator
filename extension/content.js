@@ -271,6 +271,7 @@
       const visible = waiting.some(job => job.rank === 1);
       const reading = ranks.some(([,rank]) => rank === 1);
       if (sent.size && waiting.length && (!ranks.length || (visible && !reading))) cancelPending();
+      else if (sent.size) port.postMessage({ type: 'priority', ranks });
       if (!waiting.length || opening) return;
       if (!port) {
         opening = true;
