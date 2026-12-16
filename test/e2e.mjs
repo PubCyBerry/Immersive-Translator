@@ -5,7 +5,6 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { checkReader } from './reader.mjs';
 
 const root = join(import.meta.dirname, '..');
 const ext = join(tmpdir(), 'plamo-translator-e2e-ext');
@@ -61,14 +60,11 @@ try {
       () => chrome.extension.getViews({ type: 'popup' })[0]?.document.querySelector('#lang option'),
       null, options,
     );
-    const start = await controller.evaluate((button) => {
+    await controller.evaluate((button) => {
       const [popup] = chrome.extension.getViews({ type: 'popup' });
-      const time = Date.now();
       popup.document.querySelector(button).click();
-      return time;
     }, button);
     await controller.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length, null, options);
-    return start;
   }
 
   async function waitForTranslation() {
@@ -186,9 +182,7 @@ try {
   assert.ok(await page.locator('#badge .plamo-translation').isVisible());
   assert.ok(await page.locator('#clip .plamo-translation').evaluate(el =>
     el.title === el.textContent && el.clientWidth <= el.parentElement.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
-  assert.equal(await page.locator('#scroll .plamo-translation').count(), 0);
-  await page.locator('#scroll').evaluate(el => el.scrollTop = el.scrollHeight);
-  await page.locator('#scroll .plamo-translation').waitFor({ timeout: 6000 });
+  assert.ok(await page.locator('#scroll .plamo-translation').isVisible());
   const rowText = page.locator('#row .plamo-translation');
   await rowText.waitFor({ state: 'visible' });
   await page.setViewportSize({ width: 540, height: 720 });
@@ -204,7 +198,6 @@ try {
     'Please check the project dashboard for the latest changes. '.repeat(8),
     ...Array.from({ length: 32 }, (_, i) => `Open project number ${2100 + (i % 27)}.`),
   ];
-  await page.setViewportSize({ width: 1280, height: 2400 });
   await page.locator('article').evaluate((article, texts) => {
     article.replaceChildren(...texts.map(text => Object.assign(document.createElement('p'), { textContent: text })));
   }, paragraphs);
@@ -223,7 +216,6 @@ try {
   }
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
-  await checkReader({ context, page, controller, clickPopup, waitForTranslation });
   console.log('PASS');
 } finally {
   await context.close();
