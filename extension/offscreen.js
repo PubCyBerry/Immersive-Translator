@@ -4,6 +4,8 @@ import { hardware, concurrency } from './hardware.js';
 import { preferences, selectionTitle } from './languages.js';
 import { take, chunks } from './queue.js';
 
+import { validate } from './validation.js';
+
 const MODEL_FILE = 'plamo-3-translate-0.8b-Q4_K_M.gguf';
 const MODEL_URL = `https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/${MODEL_FILE}`;
 const IDLE_MS = 10 * 60 * 1000;
@@ -246,8 +248,9 @@ chrome.runtime.onConnect.addListener(port => {
         results[index] = await translate(wllama, { lang, source, context, text: piece }, signal);
         if (signal.aborted || requests.get(key) !== request || --remaining > 0) return;
         const result = results.join(' ');
+        const warning = validate(text, result, lang);
         requests.delete(key);
-        for (const id of request.ids) port.postMessage({ id, text: result, backend: wllama.backend });
+        for (const id of request.ids) port.postMessage({ id, text: result, warning, backend: wllama.backend });
       } catch (e) {
         if (signal.aborted || requests.get(key) !== request) return;
         requests.delete(key);

@@ -275,7 +275,7 @@
     }, 150);
   });
 
-  function display({ el, anchor, nodes, links, codes, bold }, text, lang, settings) {
+  function display({ el, anchor, nodes, links, codes, bold, warning }, text, lang, settings) {
     if (!el.isConnected || anchor.parentNode !== el ||
         nodes.some(([node, value]) => !el.contains(node) || node.nodeValue !== value)) return;
     const translation = document.createElement('span');
@@ -303,6 +303,7 @@
         style.marginBlockStart = heading ? '0.2em' : (settings.gap ?? '0.45') + 'em';
       }
     }
+    let codeIndex = 0;
     // 모델 출력은 텍스트로만 사용하고 주소와 코드 원문은 페이지에서 가져온다.
     let offset = 0;
     for (const match of text.matchAll(/\[([^\]]+)\]\((\d+)\)|\*\*(.+?)\*\*|`([^`]+)`/g)) {
@@ -311,12 +312,21 @@
       if ((label && !href) || (strong && !bold) || (code && !codes.length)) continue;
       const inline = document.createElement(label ? 'a' : strong ? 'strong' : 'code');
       if (label) inline.href = href;
-      inline.textContent = label || strong || (codes.length === 1 ? codes[0] : code);
+      inline.textContent = label || strong || (codes.includes(code) ? code : codes[codeIndex] ?? code);
+      if (code) codeIndex++;
       translation.append(text.slice(offset, match.index), inline);
       offset = match.index + match[0].length;
     }
     translation.append(text.slice(offset));
     if (translation.textContent.trim() === nodes.map(([, value]) => value).join('').trim()) return;
+    if (warning) {
+      const mark = document.createElement('span');
+      mark.textContent = ' ⚠';
+      mark.title = '원문 확인 필요 (' + warning + ')';
+      mark.setAttribute('aria-label', mark.title);
+      mark.tabIndex = 0;
+      translation.append(mark);
+    }
     if (mode === 'ellipsis') translation.title = translation.textContent;
     mounts.push({ el, anchor, nodes, translation, mode });
     paint ??= requestAnimationFrame(flushMounts);
@@ -475,6 +485,7 @@
         return schedule();
       }
       job.done = true;
+      job.warning = msg.warning;
       if (msg.text) display(job, msg.text, lang, settings);
       else failed++;
       backend = msg.backend ?? backend;
