@@ -119,6 +119,7 @@ try {
   assert.equal(source, original, '번역 중에도 원문과 링크 보존');
   assert.match(last, /WebGPU/, `GPU로 실행되지 않음: ${last}`);
 
+  assert.equal(await page.locator('.plamo-translation:visible').count(), ids.length, '완료 전에 모든 번역문 배치');
   const first = await translations.first().elementHandle();
   await clickPopup('#translate');
   await page.waitForFunction((node) => !node.isConnected, first);
@@ -127,6 +128,24 @@ try {
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
   assert.equal(await page.locator('body').innerHTML(), original);
+
+  await clickPopup('#translate');
+  await waitForTranslation();
+  await page.locator('article').evaluate(el => el.insertAdjacentHTML('beforeend','<section id="end"></section>'));
+  const added = page.locator('#dynamic .plamo-translation');
+  await page.locator('#end').evaluate(el => el.insertAdjacentHTML('beforeend','<p id="dynamic">Select project 2345 to begin.</p>'));
+  await added.waitFor({ timeout: 6000 });
+  assert.match(await added.innerText(), /2345/);
+  await page.locator('#dynamic').evaluate(el => el.firstChild.data = 'Select project 9876 to continue.');
+  await page.waitForFunction(() => document.querySelector('#dynamic .plamo-translation')?.innerText.includes('9876'));
+  assert.equal(await added.count(), 1);
+  await page.evaluate(() => {
+    history.pushState({}, '', '/other');
+    document.querySelector('article').outerHTML = '<article class="markdown-body"><p id="new">The meeting will start tomorrow.</p></article>';
+  });
+  await page.locator('#new .plamo-translation').waitFor({timeout:6000});
+  await clickPopup('#restore');
+  await page.goto(url);
 
   // 일반 문서에서 본문과 도구 모음이 같은 main 안에 있는 경우
   await page.locator('main').evaluate(main => main.removeAttribute('id'));
@@ -202,7 +221,9 @@ try {
   assert.ok(await page.locator('#badge .plamo-translation').isVisible());
   assert.ok(await page.locator('#clip .plamo-translation').evaluate(el =>
     el.title === el.textContent && el.clientWidth <= el.parentElement.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
-  assert.ok(await page.locator('#scroll .plamo-translation').isVisible());
+  assert.equal(await page.locator('#scroll .plamo-translation').count(), 0);
+  await page.locator('#scroll').evaluate(el => el.scrollTop = el.scrollHeight);
+  await page.locator('#scroll .plamo-translation').waitFor({ timeout: 6000 });
   const rowText = page.locator('#row .plamo-translation');
   await rowText.waitFor({ state: 'visible' });
   await page.setViewportSize({ width: 540, height: 720 });
@@ -218,6 +239,7 @@ try {
     'Please check the project dashboard for the latest changes. '.repeat(8),
     ...Array.from({ length: 32 }, (_, i) => `Open project number ${2100 + (i % 27)}.`),
   ];
+  await page.setViewportSize({ width: 1280, height: 2400 });
   await page.locator('article').evaluate((article, texts) => {
     article.replaceChildren(...texts.map(text => Object.assign(document.createElement('p'), { textContent: text })));
   }, paragraphs);
