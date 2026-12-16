@@ -32,7 +32,7 @@ function touch() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
     if (active) return touch();
-    if (!model || localStorage.preload === 'idle') close();
+    if (!model || localStorage.preload !== 'ready') close();
   }, IDLE_MS);
 }
 
@@ -155,7 +155,7 @@ function discard(wllama, error) {
 // 최초 다운로드는 사용자가 번역을 요청한 경우에만 시작한다.
 async function preload() {
   touch();
-  if (localStorage.preload === 'idle' || model) return;
+  if (localStorage.preload !== 'ready' || model) return;
   try {
     const file = await modelFile(true);
     if (file) await loadModel(file);

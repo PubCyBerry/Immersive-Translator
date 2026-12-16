@@ -2,25 +2,24 @@ import { LANGS, preferences, selectionTitle } from './languages.js';
 
 const select = document.getElementById('lang');
 const source = document.getElementById('source');
-if (localStorage.preload !== 'idle') {
-  // 팝업을 열었거나 팝업 안에서 움직이면 곧 번역을 누를 것으로 보고 번역 엔진을 깨워 둔다.
-  chrome.runtime.sendMessage({ type: 'ensure-offscreen' }).then(() => {
-    const engine = chrome.runtime.connect({ name: 'plamo-warm' });
-    let last = 0;
-    const warm = () => {
-      if (Date.now() - last < 300) return;
-      last = Date.now();
-      try {
-        engine.postMessage(0);
-      } catch {
-        // 번역 엔진이 닫혔으면 번역을 누를 때 다시 열린다.
-      }
-    };
-    warm();
-    addEventListener('pointermove', warm);
-    addEventListener('focusin', warm);
-  });
-}
+// 팝업을 열었거나 팝업 안에서 움직이면 곧 번역을 누를 것으로 보고 번역 엔진을 깨워 둔다.
+// 모델이 올라와 있지 않으면 엔진은 아무것도 하지 않는다.
+chrome.runtime.sendMessage({ type: 'ensure-offscreen' }).then(() => {
+  const engine = chrome.runtime.connect({ name: 'plamo-warm' });
+  let last = 0;
+  const warm = () => {
+    if (Date.now() - last < 300) return;
+    last = Date.now();
+    try {
+      engine.postMessage(0);
+    } catch {
+      // 번역 엔진이 닫혔으면 번역을 누를 때 다시 열린다.
+    }
+  };
+  warm();
+  addEventListener('pointermove', warm);
+  addEventListener('focusin', warm);
+});
 const status = document.getElementById('status');
 const names = new Intl.DisplayNames(['ko'], { type: 'language' });
 
