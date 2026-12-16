@@ -191,16 +191,59 @@ try {
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   });
-  const bubble = page.locator('[role=tooltip]');
-  await clickPopup('#selection');
-  await page.waitForFunction(() => document.querySelector('[role=tooltip]')?.textContent.includes('회의'));
+  const bubble = page.locator('[aria-label="선택 영역 번역"]');
+  await page.locator('#new').hover();
+  await page.waitForTimeout(500);
+  assert.equal(await bubble.count(), 0);
+  assert.equal(await controller.locator('#hover, #selection').count(), 0);
+  // 브라우저 메뉴는 페이지 DOM 밖에 있으므로 클릭 이벤트와 같은 입력으로 처리기를 호출한다.
+  const selected = await page.evaluate(() => getSelection().toString());
+  assert.ok(selected);
+  await worker.evaluate(async ({ url, selected }) => {
+    const [tab] = await chrome.tabs.query({ url });
+    await runMenu({ menuItemId: 'plamo-selection', selectionText: selected, frameId: 0 }, tab);
+  }, { url, selected });
+  await bubble.filter({ hasText: '회의' }).waitFor({ timeout: 6000 });
+  assert.equal(await bubble.getAttribute('lang'), 'ko');
+  assert.equal(await translations.count(), 0);
   await page.mouse.click(5, 5);
   assert.equal(await bubble.count(), 0);
-  await clickPopup('#hover');
-  await page.locator('#new').hover();
-  await page.waitForFunction(() => document.querySelector('[role=tooltip]')?.textContent.includes('회의'));
-  await clickPopup('#hover');
-  assert.equal(await bubble.count(), 0);
+
+  // 선택한 글이 없을 때의 메뉴 항목은 보이는 탭의 상태에 따라 번역과 원문 보기로 바뀐다.
+  await worker.evaluate(() => {
+    const update = chrome.contextMenus.update.bind(chrome.contextMenus);
+    chrome.contextMenus.update = (id, props) => {
+      if (id === 'plamo-translate') globalThis.pageTitle = props.title;
+      return update(id, props);
+    };
+  });
+  async function pageMenu(expected) {
+    let title;
+    for (let i = 0; i < 50 && title !== expected; i++) {
+      await page.waitForTimeout(100);
+      title = await worker.evaluate(() => globalThis.pageTitle);
+    }
+    assert.equal(title, expected);
+  }
+  const clickPageMenu = () => worker.evaluate(async url => {
+    const [tab] = await chrome.tabs.query({ url });
+    await runMenu({ menuItemId: 'plamo-translate' }, tab);
+  }, url);
+  await clickPageMenu();
+  await page.locator('#new .plamo-translation').waitFor({ timeout: 6000 });
+  await pageMenu('원문 보기');
+  await controller.bringToFront();
+  await pageMenu('번역');
+  await page.bringToFront();
+  await pageMenu('원문 보기');
+  await clickPageMenu();
+  await translations.first().waitFor({ state: 'detached' });
+  await pageMenu('번역');
+  await clickPageMenu();
+  await page.locator('#new .plamo-translation').waitFor({ timeout: 6000 });
+  await pageMenu('원문 보기');
+  await page.reload();
+  await pageMenu('번역');
 
   // 고정 높이 링크, 말줄임 열, 좁은 행과 스크롤 영역을 함께 확인한다.
   await page.locator('article').evaluate(article => {
