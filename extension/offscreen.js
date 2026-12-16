@@ -1,12 +1,12 @@
 import { Wllama } from './vendor/wllama/wllama.js';
 
+import { hardware, concurrency } from './hardware.js';
 import { take, chunks } from './queue.js';
 
 const MODEL_FILE = 'plamo-3-translate-0.8b-Q4_K_M.gguf';
 const MODEL_URL = `https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/${MODEL_FILE}`;
 const IDLE_MS = 10 * 60 * 1000;
-const CONTEXT = 16384;
-const PARALLEL = 24;
+let CONTEXT, PARALLEL, rate;
 const encoder = new TextEncoder();
 const STOP = ['<|plamo:tag|>', '<|plamo:bos|>'];
 const LANG = /^[a-z]{2,3}(-[a-z]{4})?$/;
@@ -14,7 +14,7 @@ const asset = (name) => chrome.runtime.getURL(`vendor/wllama/${name}`);
 
 const ports = new Set();
 let active = 0;
-let parallel = PARALLEL;
+let parallel;
 let gpuLayers = 0;
 let model;
 const pending = [];
@@ -67,7 +67,7 @@ async function modelFile(cachedOnly = false) {
 
 function loadModel(cachedFile) {
   model ??= (async () => {
-    const wllama = new Wllama(
+    const runtime = () => new Wllama(
       {
         default: asset('wllama.wasm'),
         'wllama.worker.js': asset('wllama-worker.js'),
@@ -78,17 +78,29 @@ function loadModel(cachedFile) {
     );
     const file = cachedFile ?? await modelFile();
     broadcast({ type: 'status', text: '모델 로드 중…' });
-    gpuLayers = 0;
-    await wllama.loadModel([file], {
-      n_ctx: CONTEXT,
-      n_parallel: PARALLEL,
-      cont_batching: true,
-      n_gpu_layers: navigator.gpu ? 99999 : 0,
-      swa_full: true,
-      ctx_shift: false,
-    });
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    const profile = hardware(adapter, navigator.hardwareConcurrency);
+    let wllama;
+    for (const config of [profile, { context: 8192, slots: 1 }]) {
+      wllama = runtime();
+      CONTEXT = config.context;
+      parallel = PARALLEL = config.slots;
+      rate = 0;
+      gpuLayers = 0;
+      try {
+        await wllama.loadModel([file], {
+          n_ctx: CONTEXT, n_parallel: PARALLEL, cont_batching: true,
+          n_gpu_layers: PARALLEL > 1 ? 99999 : 0, swa_full: true, ctx_shift: false,
+        });
+        break;
+      } catch (e) {
+        await wllama.exit().catch(console.warn);
+        if (PARALLEL === 1) throw e;
+        console.warn('GPU 초기화 실패, CPU로 재시도', e);
+      }
+    }
+    if (!gpuLayers) parallel = PARALLEL = 1;
     // llama.cpp는 GPU를 못 잡으면 조용히 CPU로 실행하므로 로드 로그로 확인한다.
-    if (!gpuLayers) parallel = 1;
     wllama.backend = gpuLayers > 0 ? 'WebGPU' : 'CPU';
     // 첫 번역에 필요한 GPU 연산도 사용자가 요청하기 전에 준비한다.
     if (cachedFile && !ports.size && gpuLayers) {
@@ -144,10 +156,17 @@ async function translate(wllama, { text, lang, source = '' }, abortSignal) {
     '<|plamo:tag|>context<|plamo:msg|>고유명사는 번역하거나 음역하지 말고 원문 표기를 그대로 유지하세요.';
 
   abortSignal?.throwIfAborted();
+  const start = performance.now();
   const res = await wllama.createCompletion({
     prompt: `${head}<|plamo:tag|>input${inputLang}<|plamo:msg|>${clean(text)}<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>${lang}<|plamo:msg|>`,
     max_tokens: maxTokens(text.length), abortSignal, temperature: 0, stop: STOP,
   });
+  const tokens = res.usage?.completion_tokens;
+  if (tokens >= 8 && PARALLEL > 1) {
+    const sample = 1000 * tokens * Math.max(1, active) / (performance.now() - start);
+    rate = rate ? rate * 0.8 + sample * 0.2 : sample;
+    parallel = concurrency(PARALLEL, rate);
+  }
   if (res.choices[0].finish_reason === 'length') throw new Error('번역 길이 제한');
   return res.choices[0].text.trim();
 }
