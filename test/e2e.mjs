@@ -183,6 +183,8 @@ try {
   await settings.click('button[type="reset"]');
   await settings.reload();
   assert.equal(await settings.inputValue('[name="scope"]'), 'main');
+  // 저장된 값이 없으면 번역할 때 모델을 불러오고 쓰지 않으면 해제한다.
+  assert.equal(await settings.inputValue('[name="preload"]'), 'idle');
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
 
