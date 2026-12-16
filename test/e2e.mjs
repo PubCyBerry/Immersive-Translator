@@ -60,11 +60,14 @@ try {
       () => chrome.extension.getViews({ type: 'popup' })[0]?.document.querySelector('#lang option'),
       null, options,
     );
-    await controller.evaluate((button) => {
+    const start = await controller.evaluate((button) => {
       const [popup] = chrome.extension.getViews({ type: 'popup' });
+      const time = Date.now();
       popup.document.querySelector(button).click();
+      return time;
     }, button);
     await controller.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length, null, options);
+    return start;
   }
 
   async function waitForTranslation() {
@@ -194,6 +197,44 @@ try {
   await rowText.waitFor({ state: 'visible', timeout: 3000 });
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(page.url());
+  await page.locator('main').evaluate(main => {
+    main.removeAttribute('id');
+    main.innerHTML = `<article>
+      <section id="start"><h2>Open the project</h2>
+        <p>Choose the project you want to open.</p>
+        <p>Review the current settings before continuing.</p>
+        <p>Press the button to save your changes.</p></section>
+      <section style="margin-top:5000px" id="end"><h2>Next steps</h2>
+        <p>Open your inbox to see the latest messages.</p>
+        <p>Choose a folder and save the document.</p>
+        <p>The application is now ready to use.</p></section>
+      <div style="height:800px"></div></article>`;
+    window.timings = {};
+    new MutationObserver(() => {
+      for (const key of ['start','end']) {
+        const count = document.querySelectorAll('#'+key+' .plamo-translation').length;
+        if (count && !timings[key+'First']) timings[key+'First'] = Date.now();
+        if (count === 4 && !timings[key]) requestAnimationFrame(() => {timings[key] ??= Date.now()});
+      }
+    }).observe(main, { subtree:true, childList:true });
+  });
+  const startedAt = await clickPopup('#translate');
+  await page.waitForFunction(() => timings.start);
+  assert.equal(await page.locator('#end .plamo-translation').count(), 0);
+  const jump = await page.evaluate(() => {
+    const t = Date.now();
+    document.querySelector('#end').scrollIntoView();
+    return t;
+  });
+  await page.waitForFunction(() => timings.end);
+  const times = await page.evaluate(() => timings);
+  console.log('화면 측정 (ms)', { first: times.startFirst-startedAt, screen: times.start-startedAt, scroll: times.end-jump });
+
+  await clickPopup('#restore');
+  await page.goto(url);
 
   // 길이가 다른 문단과 중복 문장이 섞여도 요청한 위치에 각각 표시한다.
   const paragraphs = [
