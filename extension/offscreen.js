@@ -1,5 +1,6 @@
 import { Wllama } from './vendor/wllama/wllama.js';
 
+import { hardware, concurrency } from './hardware.js';
 import { take, chunks } from './queue.js';
 
 import { validate } from './validation.js';
@@ -7,8 +8,7 @@ import { validate } from './validation.js';
 const MODEL_FILE = 'plamo-3-translate-0.8b-Q4_K_M.gguf';
 const MODEL_URL = `https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/${MODEL_FILE}`;
 const IDLE_MS = 10 * 60 * 1000;
-const CONTEXT = 16384;
-const PARALLEL = 24;
+let CONTEXT, PARALLEL, rate;
 const encoder = new TextEncoder();
 const STOP = ['<|plamo:tag|>', '<|plamo:bos|>'];
 const LANG = /^[a-z]{2,3}(-[a-z]{4})?$/;
@@ -16,7 +16,7 @@ const asset = (name) => chrome.runtime.getURL(`vendor/wllama/${name}`);
 
 const ports = new Set();
 let active = 0;
-let parallel = PARALLEL;
+let parallel;
 let gpuLayers = 0;
 let model;
 const pending = [];
@@ -69,7 +69,7 @@ async function modelFile(cachedOnly = false) {
 
 function loadModel(cachedFile) {
   model ??= (async () => {
-    const wllama = new Wllama(
+    const runtime = () => new Wllama(
       {
         default: asset('wllama.wasm'),
         'wllama.worker.js': asset('wllama-worker.js'),
@@ -80,17 +80,29 @@ function loadModel(cachedFile) {
     );
     const file = cachedFile ?? await modelFile();
     broadcast({ type: 'status', text: '모델 로드 중…' });
-    gpuLayers = 0;
-    await wllama.loadModel([file], {
-      n_ctx: CONTEXT,
-      n_parallel: PARALLEL,
-      cont_batching: true,
-      n_gpu_layers: navigator.gpu ? 99999 : 0,
-      swa_full: true,
-      ctx_shift: false,
-    });
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    const profile = hardware(adapter, navigator.hardwareConcurrency);
+    let wllama;
+    for (const config of [profile, { context: 8192, slots: 1 }]) {
+      wllama = runtime();
+      CONTEXT = config.context;
+      parallel = PARALLEL = config.slots;
+      rate = 0;
+      gpuLayers = 0;
+      try {
+        await wllama.loadModel([file], {
+          n_ctx: CONTEXT, n_parallel: PARALLEL, cont_batching: true,
+          n_gpu_layers: PARALLEL > 1 ? 99999 : 0, swa_full: true, ctx_shift: false,
+        });
+        break;
+      } catch (e) {
+        await wllama.exit().catch(console.warn);
+        if (PARALLEL === 1) throw e;
+        console.warn('GPU 초기화 실패, CPU로 재시도', e);
+      }
+    }
+    if (!gpuLayers) parallel = PARALLEL = 1;
     // llama.cpp는 GPU를 못 잡으면 조용히 CPU로 실행하므로 로드 로그로 확인한다.
-    if (!gpuLayers) parallel = 1;
     wllama.backend = gpuLayers > 0 ? 'WebGPU' : 'CPU';
     // 첫 번역에 필요한 GPU 연산도 사용자가 요청하기 전에 준비한다.
     if (cachedFile && !ports.size && gpuLayers) {
@@ -140,16 +152,24 @@ function drain() {
 
 const maxTokens = length => Math.min(2048, 64 + length * 6);
 
-async function translate(wllama, { text, lang, source = '' }, abortSignal) {
+async function translate(wllama, { text, lang, source = '', context = '' }, abortSignal) {
   const inputLang = source ? `<|plamo:key|>lang<|plamo:val|>${source}` : '';
   const head = '<|plamo:tag|>dataset<|plamo:msg|>translation' +
-    '<|plamo:tag|>context<|plamo:msg|>고유명사는 번역하거나 음역하지 말고 원문 표기를 그대로 유지하세요.';
+    '<|plamo:tag|>context<|plamo:msg|>고유명사는 번역하거나 음역하지 말고 원문 표기를 그대로 유지하세요.' +
+    (context ? '\n' + clean(context) : '');
 
   abortSignal?.throwIfAborted();
+  const start = performance.now();
   const res = await wllama.createCompletion({
     prompt: `${head}<|plamo:tag|>input${inputLang}<|plamo:msg|>${clean(text)}<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>${lang}<|plamo:msg|>`,
     max_tokens: maxTokens(text.length), abortSignal, temperature: 0, stop: STOP,
   });
+  const tokens = res.usage?.completion_tokens;
+  if (tokens >= 8 && PARALLEL > 1) {
+    const sample = 1000 * tokens * Math.max(1, active) / (performance.now() - start);
+    rate = rate ? rate * 0.8 + sample * 0.2 : sample;
+    parallel = concurrency(PARALLEL, rate);
+  }
   if (res.choices[0].finish_reason === 'length') throw new Error('번역 길이 제한');
   return res.choices[0].text.trim();
 }
@@ -180,8 +200,9 @@ chrome.runtime.onConnect.addListener(port => {
       }
       return;
     }
-    const { id, text, lang, source = '' } = job;
-    if (typeof text !== 'string' || !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
+    const { id, text, lang, source = '', context = '' } = job;
+    if (typeof text !== 'string' || typeof context !== 'string' || context.length > 256 ||
+        !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
       return port.postMessage({ id, error: '잘못된 번역 요청' });
     }
     ready ??= loadModel().catch(e => {
@@ -189,7 +210,7 @@ chrome.runtime.onConnect.addListener(port => {
     });
     const wllama = await ready;
     if (!wllama || signal.aborted) return;
-    const key = JSON.stringify([source, lang, text]);
+    const key = JSON.stringify([source, lang, text, context]);
     const rank = job.rank ?? 1;
     const same = requests.get(key);
     if (same) {
@@ -203,7 +224,7 @@ chrome.runtime.onConnect.addListener(port => {
     let remaining = pieces.length;
     const results = [];
     for (const [index, piece] of pieces.entries()) {
-      const estimate = 128 + encoder.encode(clean(piece)).length + maxTokens(piece.length);
+      const estimate = 128 + encoder.encode(clean(context + piece)).length + maxTokens(piece.length);
       const solo = first && pieces.length === 1 && estimate <= 1024 && rank <= 1;
       const cost = solo ? CONTEXT : Math.min(CONTEXT, Math.max(Math.floor(CONTEXT / PARALLEL), estimate));
       first = false;
@@ -216,7 +237,7 @@ chrome.runtime.onConnect.addListener(port => {
     async function run(index, piece) {
       if (requests.get(key) !== request) return;
       try {
-        results[index] = await translate(wllama, { lang, source, text: piece }, signal);
+        results[index] = await translate(wllama, { lang, source, context, text: piece }, signal);
         if (signal.aborted || requests.get(key) !== request || --remaining > 0) return;
         const result = results.join(' ');
         const warning = validate(text, result, lang);

@@ -13,6 +13,7 @@
   let stopPage;
 
   function show(text, autoHide) {
+    if (autoHide && mounts.length) flushMounts();
     if (!toast) {
       toast = document.createElement('div');
       toast.className = 'notranslate';
@@ -27,8 +28,25 @@
     if (autoHide) hideTimer = setTimeout(() => (toast.style.display = 'none'), 4000);
   }
 
+  const targetScripts = {
+    ko: /^\p{Script=Hangul}+$/u, ja: /^[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]+$/u,
+    ru: /^[а-яё]+$/iu, ar: /^\p{Script=Arabic}+$/u, th: /^\p{Script=Thai}+$/u,
+  };
+
+  function skipText(text, lang) {
+    const plain = text.replace(/`[^`]*`/g, '').replace(/\[([^\]]+)\]\(\d+\)/g, '$1').trim();
+    if (/^(?:https?:\/\/|www\.|[a-z]:[\\/]|\.{0,2}\/)\S+$/i.test(plain) ||
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(plain) ||
+        /^(?:[\w-]+\.(?:js|json|ts|py|md|css|pdf|html)|\w+_\w+|v?\d+(\.\d+)+(?:-\w+)?)$/i.test(plain)) return true;
+    const letters = plain.replace(/[^\p{L}]/gu, '');
+    if (!letters) return true;
+    if (lang === 'ja' && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(letters)) return false;
+    return targetScripts[lang]?.test(letters);
+  }
+
   // 링크와 강조 안의 글도 같은 문단으로 묶되 중첩된 블록은 따로 번역한다.
   function collect(settings) {
+    let section = '', previous = '';
     const jobs = [];
     const focused = settings.scope !== 'page';
     const skip = SKIP + (focused ? ',aside,[role="complementary"],#toc,.toc,.sidebar,.table-of-contents' : '') +
@@ -61,8 +79,16 @@
           return value;
         }).join('').replace(/\s+/g, ' ').trim();
         if (prose) {
+          const heading = el.closest(HEADING);
+          if (heading) {
+            section = text;
+            previous = '';
+          }
+          const context = !heading && text.length <= 55
+            ? [document.title.slice(0, 64), section.slice(0, 80), previous.slice(-96)].filter(Boolean).join('\n') : '';
+          if (el.matches('p,blockquote') && text.length > 55) previous = text;
           const top = el.getBoundingClientRect().top;
-          jobs.push({ el, anchor, nodes, text, links, codes, bold, order: top < 0 ? top + 1e7 : top });
+          jobs.push({ el, anchor, nodes, text, links, codes, bold, context, order: top < 0 ? top + 1e7 : top });
         }
         nodes = [];
       }
@@ -106,6 +132,7 @@
     stopPage = undefined;
     port?.disconnect();
     port = undefined;
+    mounts.length = 0;
     for (const translation of translations.keys()) translation.remove();
     translations.clear();
   }
@@ -146,16 +173,36 @@
     return true;
   }
 
-  function position(span, mode) {
-    const el = span.parentElement;
-    const style = span.style;
-    if (mode === 'heading' && (span.getClientRects().length > 1 ||
-        span.getBoundingClientRect().top > el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).fontSize))) {
-      style.display = 'block';
-      style.marginInlineStart = '0';
-      style.marginBlockStart = '0.2em';
+  function position(spans) {
+    const wrap = spans.filter(span => {
+      if (translations.get(span).mode !== 'heading') return false;
+      const el = span.parentElement;
+      return span.getClientRects().length > 1 ||
+        span.getBoundingClientRect().top > el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).fontSize);
+    });
+    for (const span of wrap) {
+      span.style.display = 'block';
+      span.style.marginInlineStart = '0';
+      span.style.marginBlockStart = '0.2em';
     }
-    if (!fits(span)) style.display = 'none';
+    for (const span of spans.filter(span => !fits(span))) span.style.display = 'none';
+  }
+
+  const mounts = [];
+  let paint;
+
+  function flushMounts() {
+    cancelAnimationFrame(paint);
+    paint = undefined;
+    const spans = [];
+    for (const { el, anchor, nodes, translation, mode } of mounts.splice(0)) {
+      if (!el.isConnected || anchor.parentNode !== el ||
+          nodes.some(([node, value]) => !el.contains(node) || node.nodeValue !== value)) continue;
+      anchor.after(translation);
+      translations.set(translation, { mode, css: translation.style.cssText });
+      spans.push(translation);
+    }
+    position(spans);
   }
 
   let resizeTimer;
@@ -167,9 +214,7 @@
         if (!span.isConnected) translations.delete(span);
         else if (span.style.cssText !== css) span.style.cssText = css;
       }
-      for (const [span, { mode }] of translations) {
-        position(span, mode);
-      }
+      position([...translations.keys()]);
     }, 150);
   });
 
@@ -226,16 +271,16 @@
       translation.append(mark);
     }
     if (mode === 'ellipsis') translation.title = translation.textContent;
-    anchor.after(translation);
-    translations.set(translation, { mode, css: style.cssText });
-    position(translation, mode);
+    mounts.push({ el, anchor, nodes, translation, mode });
+    paint ??= requestAnimationFrame(flushMounts);
   }
 
   async function start({ lang, source, settings = {} }) {
     restore();
     const controller = new AbortController();
     const { signal } = controller;
-    const jobs = collect(settings);
+    let timer;
+    let jobs = [];
     const near = new Set();
     const sent = new Map();
     let opening, frame, backend, scrolling;
@@ -263,6 +308,40 @@
       if (!frame) pump();
     }, { rootMargin: '60% 0px' });
 
+    function scan() {
+      const items = new Map(jobs.map(job => [job.nodes[0][0], job]));
+      const fresh = new Map();
+      const elements = new Set();
+      for (const job of collect(settings)) {
+        const key = job.nodes[0][0];
+        const old = items.get(key);
+        if (old && old.el === job.el && old.anchor === job.anchor && old.text === job.text &&
+            old.nodes.length === job.nodes.length && old.nodes.every(([n,v], i) => n === job.nodes[i][0] && v === job.nodes[i][1]) &&
+            old.context === job.context && old.links.join('\n') === job.links.join('\n') &&
+            (!old.span || old.span.parentElement === job.el)) {
+          fresh.set(key, old);
+          items.delete(key);
+        } else {
+          fresh.set(key, job);
+          viewport.observe(job.el);
+        }
+        elements.add(job.el);
+      }
+      for (const job of items.values()) {
+        job.removed = true;
+        if (job.span) {
+          job.span.remove();
+          translations.delete(job.span);
+        }
+        if (!elements.has(job.el)) {
+          viewport.unobserve(job.el);
+          near.delete(job.el);
+        }
+      }
+      jobs = [...fresh.values()];
+      schedule();
+    }
+
     function pump() {
       frame = 0;
       if (paused || signal.aborted || scrolling) return;
@@ -272,6 +351,23 @@
       const ranks = [];
       for (const job of jobs) {
         if (job.done || !near.has(job.el)) continue;
+        if (skipText(job.text, lang)) {
+          job.done = true;
+          continue;
+        }
+        // 글자만으로 언어를 구분하기 어려운 긴 문단은 브라우저의 언어 감지를 사용한다.
+        if (!source && !targetScripts[lang] && !job.checked && job.text.length >= 60 && chrome.i18n?.detectLanguage) {
+          if (!job.checking) {
+            job.checking = true;
+            chrome.i18n.detectLanguage(job.text).then(({ isReliable, languages }) => {
+              if (isReliable && languages[0]?.language.toLowerCase() === lang && languages[0].percentage >= 98) job.done = true;
+            }).catch(() => {}).finally(() => {
+              job.checked = true;
+              schedule();
+            });
+          }
+          continue;
+        }
         const { top, bottom } = job.el.getBoundingClientRect();
         job.rank = document.hidden ? 3 : top < innerHeight && bottom > 0 ? 1 :
           (top >= innerHeight) === down ? 2 : 3;
@@ -312,7 +408,7 @@
         job.id = ++serial;
         total++;
         sent.set(job.id, job);
-        port.postMessage({ id: job.id, text: job.text, lang, source, rank: job.rank });
+        port.postMessage({ id: job.id, text: job.text, context: job.context, lang, source, rank: job.rank });
       }
     }
 
@@ -327,12 +423,20 @@
       const job = sent.get(msg.id);
       if (!job) return;
       sent.delete(msg.id);
+      if (job.removed) {
+        total--;
+        return schedule();
+      }
       job.done = true;
       job.warning = msg.warning;
       if (msg.text) display(job, msg.text, lang, settings);
       else failed++;
       backend = msg.backend ?? backend;
       done++;
+      if (msg.text) requestAnimationFrame(() => {
+        const span = job.anchor.nextSibling;
+        if (translations.has(span)) job.span = span;
+      });
       if (sent.size < 16) pump();
       const count = `${done}/${total}${backend ? ` (${backend})` : ''}`;
       if (sent.size) show(`번역 중 ${count}`);
@@ -343,6 +447,24 @@
       }
     }
 
+    let lastScan = performance.now();
+    const observer = new MutationObserver(records => {
+      const changed = records.some(r => {
+        if (r.target.parentElement?.closest(SKIP)) return false;
+        if (r.type === 'attributes') return !r.target.matches('.plamo-translation');
+        if (r.type === 'characterData') return true;
+        return [...r.addedNodes, ...r.removedNodes].some(n => !n.matches?.('.plamo-translation'));
+      });
+      if (changed) {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          lastScan = performance.now();
+          scan();
+        }, Math.max(0, Math.min(180, lastScan + 1200 - performance.now())));
+      }
+    });
+    observer.observe(document.body, { childList: true, characterData: true, subtree: true,
+      attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'open', 'href', 'data-state'] });
     window.addEventListener('scroll', () => {
       clearTimeout(scrolling);
       scrolling = setTimeout(() => {
@@ -353,12 +475,14 @@
     document.addEventListener('visibilitychange', schedule, { signal });
     stopPage = () => {
       controller.abort();
+      observer.disconnect();
+      clearTimeout(timer);
       clearTimeout(scrolling);
       cancelAnimationFrame(frame);
       viewport.disconnect();
       cancelPending();
     };
-    for (const job of jobs) viewport.observe(job.el);
+    scan();
     show(jobs.length ? '번역 준비 중…' : '번역할 텍스트가 없습니다.', true);
   }
 
