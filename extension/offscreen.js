@@ -1,7 +1,10 @@
 import { Wllama } from './vendor/wllama/wllama.js';
 
 import { hardware, concurrency } from './hardware.js';
+import { preferences, selectionTitle } from './languages.js';
 import { take, chunks } from './queue.js';
+
+import { validate } from './validation.js';
 
 const MODEL_FILE = 'plamo-3-translate-0.8b-Q4_K_M.gguf';
 const MODEL_URL = `https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/${MODEL_FILE}`;
@@ -172,6 +175,13 @@ async function translate(wllama, { text, lang, source = '', context = '' }, abor
   return res.choices[0].text.trim();
 }
 
+// 서비스 워커는 팝업에 저장된 localStorage에 직접 접근할 수 없다.
+chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
+  if (msg?.type !== 'plamo-preferences') return;
+  const prefs = preferences();
+  respond({ ...prefs, title: selectionTitle(prefs.lang) });
+});
+
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'plamo-translate') return;
   ports.add(port);
@@ -238,8 +248,9 @@ chrome.runtime.onConnect.addListener(port => {
         results[index] = await translate(wllama, { lang, source, context, text: piece }, signal);
         if (signal.aborted || requests.get(key) !== request || --remaining > 0) return;
         const result = results.join(' ');
+        const warning = validate(text, result, lang);
         requests.delete(key);
-        for (const id of request.ids) port.postMessage({ id, text: result, backend: wllama.backend });
+        for (const id of request.ids) port.postMessage({ id, text: result, warning, backend: wllama.backend });
       } catch (e) {
         if (signal.aborted || requests.get(key) !== request) return;
         requests.delete(key);

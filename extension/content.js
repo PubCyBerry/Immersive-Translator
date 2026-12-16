@@ -128,6 +128,7 @@
   }
 
   function restore() {
+    closeQuick();
     stopPage?.();
     stopPage = undefined;
     port?.disconnect();
@@ -136,6 +137,62 @@
     for (const translation of translations.keys()) translation.remove();
     translations.clear();
   }
+
+  let bubble, quickPort, quickId = 0;
+
+  function closeQuick() {
+    quickId++;
+    quickPort?.disconnect();
+    quickPort = undefined;
+    bubble?.remove();
+  }
+
+  function translateSelection({ text, source, lang }) {
+    closeQuick();
+    const id = quickId;
+    const selected = getSelection();
+    const rect = selected?.rangeCount && !selected.isCollapsed
+      ? selected.getRangeAt(0).getBoundingClientRect()
+      : (document.activeElement ?? document.body).getBoundingClientRect();
+    bubble = document.createElement('div');
+    bubble.className = 'notranslate';
+    bubble.setAttribute('role', 'status');
+    bubble.setAttribute('aria-label', '선택 영역 번역');
+    bubble.lang = lang;
+    bubble.dir = 'auto';
+    bubble.style.cssText = 'all:initial;position:fixed;z-index:2147483647;box-sizing:border-box;width:min(420px,94vw);max-height:40vh;overflow:auto;overflow-wrap:anywhere;padding:14px;border:1px solid #8cb9ae;border-radius:12px;box-shadow:0 5px 24px #0003;background:#fff;color:#152822;font:15px/1.6 system-ui';
+    document.documentElement.append(bubble);
+    const place = value => {
+      bubble.textContent = value;
+      bubble.style.left = Math.max(6, Math.min(rect.left, innerWidth - bubble.offsetWidth - 10)) + 'px';
+      const above = rect.top - bubble.offsetHeight - 8;
+      const below = rect.bottom + 8;
+      const top = below + bubble.offsetHeight <= innerHeight ? below : above;
+      bubble.style.top = Math.max(6, Math.min(top, innerHeight - bubble.offsetHeight - 8)) + 'px';
+    };
+    place('번역 중…');
+    try {
+      const channel = chrome.runtime.connect({ name: 'plamo-translate' });
+      quickPort = channel;
+      channel.onMessage.addListener(msg => {
+        if (id !== quickId) return;
+        if (msg.type === 'status') return place(msg.text);
+        place(msg.error || msg.text + (msg.warning ? ' (⚠ ' + msg.warning + ')' : ''));
+        channel.disconnect();
+        quickPort = undefined;
+      });
+      channel.onDisconnect.addListener(() => {
+        if (id === quickId) place('번역 연결이 종료됐습니다.');
+      });
+      channel.postMessage({ id, text, lang, source, rank: 0 });
+    } catch (e) {
+      if (id === quickId) place(e.message);
+    }
+  }
+
+  document.addEventListener('pointerdown', event => {
+    if (bubble && !bubble.contains(event.target)) closeQuick();
+  }, true);
 
   function layout(el, heading, settings) {
     const style = getComputedStyle(el);
@@ -218,7 +275,7 @@
     }, 150);
   });
 
-  function display({ el, anchor, nodes, links, codes, bold }, text, lang, settings) {
+  function display({ el, anchor, nodes, links, codes, bold, warning }, text, lang, settings) {
     if (!el.isConnected || anchor.parentNode !== el ||
         nodes.some(([node, value]) => !el.contains(node) || node.nodeValue !== value)) return;
     const translation = document.createElement('span');
@@ -246,6 +303,7 @@
         style.marginBlockStart = heading ? '0.2em' : (settings.gap ?? '0.45') + 'em';
       }
     }
+    let codeIndex = 0;
     // 모델 출력은 텍스트로만 사용하고 주소와 코드 원문은 페이지에서 가져온다.
     let offset = 0;
     for (const match of text.matchAll(/\[([^\]]+)\]\((\d+)\)|\*\*(.+?)\*\*|`([^`]+)`/g)) {
@@ -254,12 +312,21 @@
       if ((label && !href) || (strong && !bold) || (code && !codes.length)) continue;
       const inline = document.createElement(label ? 'a' : strong ? 'strong' : 'code');
       if (label) inline.href = href;
-      inline.textContent = label || strong || (codes.length === 1 ? codes[0] : code);
+      inline.textContent = label || strong || (codes.includes(code) ? code : codes[codeIndex] ?? code);
+      if (code) codeIndex++;
       translation.append(text.slice(offset, match.index), inline);
       offset = match.index + match[0].length;
     }
     translation.append(text.slice(offset));
     if (translation.textContent.trim() === nodes.map(([, value]) => value).join('').trim()) return;
+    if (warning) {
+      const mark = document.createElement('span');
+      mark.textContent = ' ⚠';
+      mark.title = '원문 확인 필요 (' + warning + ')';
+      mark.setAttribute('aria-label', mark.title);
+      mark.tabIndex = 0;
+      translation.append(mark);
+    }
     if (mode === 'ellipsis') translation.title = translation.textContent;
     mounts.push({ el, anchor, nodes, translation, mode });
     paint ??= requestAnimationFrame(flushMounts);
@@ -418,6 +485,7 @@
         return schedule();
       }
       job.done = true;
+      job.warning = msg.warning;
       if (msg.text) display(job, msg.text, lang, settings);
       else failed++;
       backend = msg.backend ?? backend;
@@ -475,11 +543,20 @@
     show(jobs.length ? '번역 준비 중…' : '번역할 텍스트가 없습니다.', true);
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
+    if (msg?.type === 'plamo-state') return respond({ translated: Boolean(stopPage) });
+    if (msg?.lang && msg.lang === msg.source && msg.type !== 'plamo-restore') {
+      return show('팝업에서 서로 다른 언어를 선택하세요.', true);
+    }
+    if (msg?.type === 'plamo-selection') translateSelection(msg);
     if (msg?.type === 'plamo-translate') start(msg).catch((e) => show(`오류: ${e?.message ?? e}`));
     if (msg?.type === 'plamo-restore') {
       restore();
       show('원문만 표시합니다.', true);
+    }
+    // 우클릭 메뉴가 번역과 원문 보기 중 맞는 항목을 표시하도록 알린다.
+    if (msg?.type === 'plamo-translate' || msg?.type === 'plamo-restore') {
+      chrome.runtime.sendMessage({ type: 'plamo-changed' }).catch(() => {});
     }
   });
 })();
