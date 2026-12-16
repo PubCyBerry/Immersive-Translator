@@ -182,6 +182,36 @@ chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
   respond({ ...prefs, title: selectionTitle(prefs.lang) });
 });
 
+// 몇 초만 쉬어도 GPU는 절전 상태로 내려가 첫 연산이 느려진다. 팝업에서 사용자가 움직이는 동안 토큰 하나짜리
+// 연산을 이어서 번역을 누르는 순간에 바로 응답하게 한다. 연산 사이에 간격을 두면 효과가 없다.
+let warmUntil = 0;
+let warming = false;
+async function warm() {
+  warmUntil = performance.now() + 1500;
+  if (warming || !model) return;
+  warming = true;
+  try {
+    const wllama = await model;
+    while (gpuLayers && !active && !pending.length && performance.now() < warmUntil) {
+      await wllama.createCompletion({ prompt: '<|plamo:tag|>', max_tokens: 1, temperature: 0 });
+    }
+  } catch (e) {
+    console.debug('예열 중단', e);
+  } finally {
+    warming = false;
+  }
+}
+
+chrome.runtime.onMessage.addListener(msg => {
+  if (msg?.type === 'plamo-warm') warm();
+});
+
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'plamo-warm') return;
+  port.onMessage.addListener(warm);
+  port.onDisconnect.addListener(() => (warmUntil = 0));
+});
+
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'plamo-translate') return;
   ports.add(port);
