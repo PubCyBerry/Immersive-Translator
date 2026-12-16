@@ -163,6 +163,26 @@ try {
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
 
+  await page.locator('article').evaluate(el => {
+    el.innerHTML = '<p id="new">The meeting will start tomorrow.</p>';
+  });
+  await page.locator('#new').evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  const bubble = page.locator('[role=tooltip]');
+  await clickPopup('#selection');
+  await page.waitForFunction(() => document.querySelector('[role=tooltip]')?.textContent.includes('회의'));
+  await page.mouse.click(5, 5);
+  assert.equal(await bubble.count(), 0);
+  await clickPopup('#hover');
+  await page.locator('#new').hover();
+  await page.waitForFunction(() => document.querySelector('[role=tooltip]')?.textContent.includes('회의'));
+  await clickPopup('#hover');
+  assert.equal(await bubble.count(), 0);
+
   // 고정 높이 링크, 말줄임 열, 좁은 행과 스크롤 영역을 함께 확인한다.
   await page.locator('article').evaluate(article => {
     article.innerHTML = `

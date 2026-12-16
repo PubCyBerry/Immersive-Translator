@@ -109,6 +109,103 @@
     translations.clear();
   }
 
+  let hoverEnabled = false, lastOptions, quickPort;
+  let bubble, hoverTimer, hoverTarget, quickId = 0;
+
+  function closeQuick() {
+    quickId++;
+    clearTimeout(hoverTimer);
+    hoverTarget = undefined;
+    quickPort?.disconnect();
+    quickPort = undefined;
+    bubble?.remove();
+  }
+
+  async function quick(text, rect) {
+    closeQuick();
+    if (!text) return show('먼저 번역할 글을 선택하세요.', true);
+    const id = quickId;
+    const { lang, source } = lastOptions;
+    bubble = document.createElement('div');
+    bubble.className = 'notranslate';
+    bubble.setAttribute('role', 'tooltip');
+    bubble.dir = 'auto';
+    bubble.lang = lang;
+    bubble.style.cssText = 'all:initial;position:fixed;z-index:2147483647;box-sizing:border-box;width:min(420px,94vw);max-height:40vh;overflow:auto;overflow-wrap:anywhere;padding:14px;border:1px solid #8cb9ae;border-radius:12px;box-shadow:0 5px 24px #0003;background:#fff;color:#152822;font:15px/1.6 system-ui';
+    document.documentElement.append(bubble);
+    const place = value => {
+      bubble.textContent = value;
+      bubble.style.left = Math.max(6, Math.min(rect.left, innerWidth - bubble.offsetWidth - 10)) + 'px';
+      bubble.style.top = Math.max(6, Math.min(rect.bottom + 8, innerHeight - bubble.offsetHeight - 8)) + 'px';
+    };
+    place('번역 중…');
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'ensure-offscreen' });
+      if (id !== quickId) return;
+      if (res?.error) throw new Error(res.error);
+      const channel = chrome.runtime.connect({ name: 'plamo-translate' });
+      quickPort = channel;
+      channel.onMessage.addListener(msg => {
+        if (id !== quickId) return;
+        if (msg.type === 'status') return place(msg.text);
+        place(msg.error || msg.text + (msg.warning ? ` (⚠ ${msg.warning})` : ''));
+        channel.disconnect();
+        quickPort = undefined;
+      });
+      channel.onDisconnect.addListener(() => {
+        if (id === quickId) place('번역 연결이 종료됐습니다.');
+      });
+      channel.postMessage({ id, text, lang, source, rank: 0 });
+    } catch (e) {
+      if (id === quickId) place(e.message);
+    }
+  }
+
+  function selection() {
+    const selected = getSelection();
+    if (!selected?.rangeCount || selected.isCollapsed) return show('먼저 번역할 글을 선택하세요.', true);
+    quick(selected.toString().trim(), selected.getRangeAt(0).getBoundingClientRect());
+  }
+
+  document.addEventListener('pointermove', event => {
+    if (!hoverEnabled || !event.isTrusted || bubble?.contains(event.target)) return;
+    const el = event.target.closest(SKIP) ? null :
+      event.target.closest('p,li,td,th,blockquote,figcaption,h1,h2,h3,h4,h5,h6') ?? event.target;
+    if (hoverTarget === el) return;
+    closeQuick();
+    hoverTarget = el;
+    if (!el || el === document.body || el === document.documentElement) return;
+    hoverTimer = setTimeout(() => {
+      const copy = el.cloneNode(true);
+      copy.querySelectorAll(SKIP).forEach(n => n.remove());
+      const text = copy.textContent.trim();
+      if (text && text.length <= 3000) {
+        quick(text, { left: event.clientX, bottom: event.clientY });
+        hoverTarget = el;
+      }
+    }, 450);
+  });
+  document.addEventListener('pointerdown', e => {
+    if (!bubble?.contains(e.target)) closeQuick();
+  });
+
+  chrome.runtime.onMessage.addListener(msg => {
+    if (msg?.type === 'plamo-restore' || msg?.type === 'plamo-translate') {
+      closeQuick();
+      hoverEnabled = false;
+    }
+    if (msg?.type === 'plamo-selection') {
+      lastOptions = msg;
+      selection();
+    }
+    if (msg?.type === 'plamo-hover') {
+      lastOptions = msg;
+      closeQuick();
+      hoverEnabled = !hoverEnabled;
+      show(hoverEnabled ? '마우스 오버 번역 켜짐' : '마우스 오버 번역 꺼짐', true);
+    }
+  });
+
   function layout(el, heading, settings) {
     const style = getComputedStyle(el);
     if (heading && settings.headings === 'below') return 'paragraph';

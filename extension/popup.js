@@ -23,7 +23,7 @@ for (const field of [source, select]) {
 }
 
 async function send(type) {
-  if (type === 'plamo-translate' && source.value === select.value) {
+  if (type !== 'plamo-restore' && source.value === select.value) {
     status.textContent = '원본 언어와 대상 언어를 다르게 선택하세요.';
     return;
   }
@@ -40,6 +40,8 @@ async function send(type) {
   }
 }
 
+document.getElementById('selection').onclick = () => send('plamo-selection');
+document.getElementById('hover').onclick = () => send('plamo-hover');
 document.getElementById('translate').onclick = () => send('plamo-translate');
 document.getElementById('restore').onclick = () => send('plamo-restore');
 document.getElementById('options').onclick = () => chrome.runtime.openOptionsPage();
