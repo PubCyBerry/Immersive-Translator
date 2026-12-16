@@ -28,6 +28,22 @@
     if (autoHide) hideTimer = setTimeout(() => (toast.style.display = 'none'), 4000);
   }
 
+  const targetScripts = {
+    ko: /^\p{Script=Hangul}+$/u, ja: /^[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]+$/u,
+    ru: /^[а-яё]+$/iu, ar: /^\p{Script=Arabic}+$/u, th: /^\p{Script=Thai}+$/u,
+  };
+
+  function skipText(text, lang) {
+    const plain = text.replace(/`[^`]*`/g, '').replace(/\[([^\]]+)\]\(\d+\)/g, '$1').trim();
+    if (/^(?:https?:\/\/|www\.|[a-z]:[\\/]|\.{0,2}\/)\S+$/i.test(plain) ||
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(plain) ||
+        /^(?:[\w-]+\.(?:js|json|ts|py|md|css|pdf|html)|\w+_\w+|v?\d+(\.\d+)+(?:-\w+)?)$/i.test(plain)) return true;
+    const letters = plain.replace(/[^\p{L}]/gu, '');
+    if (!letters) return true;
+    if (lang === 'ja' && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(letters)) return false;
+    return targetScripts[lang]?.test(letters);
+  }
+
   // 링크와 강조 안의 글도 같은 문단으로 묶되 중첩된 블록은 따로 번역한다.
   function collect(settings) {
     let section = '', previous = '';
@@ -290,6 +306,23 @@
       const ranks = [];
       for (const job of jobs) {
         if (job.done || !near.has(job.el)) continue;
+        if (skipText(job.text, lang)) {
+          job.done = true;
+          continue;
+        }
+        // 글자만으로 언어를 구분하기 어려운 긴 문단은 브라우저의 언어 감지를 사용한다.
+        if (!source && !targetScripts[lang] && !job.checked && job.text.length >= 60 && chrome.i18n?.detectLanguage) {
+          if (!job.checking) {
+            job.checking = true;
+            chrome.i18n.detectLanguage(job.text).then(({ isReliable, languages }) => {
+              if (isReliable && languages[0]?.language.toLowerCase() === lang && languages[0].percentage >= 98) job.done = true;
+            }).catch(() => {}).finally(() => {
+              job.checked = true;
+              schedule();
+            });
+          }
+          continue;
+        }
         const { top, bottom } = job.el.getBoundingClientRect();
         job.rank = document.hidden ? 3 : top < innerHeight && bottom > 0 ? 1 :
           (top >= innerHeight) === down ? 2 : 3;
