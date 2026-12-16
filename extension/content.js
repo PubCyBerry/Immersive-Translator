@@ -506,13 +506,15 @@
         if (translations.has(span)) job.span = span;
       });
       if (sent.size < 16) pump();
-      const count = `${done}/${total}${backend ? ` (${backend})` : ''}`;
+      const count = `${done}/${total}`;
       if (sent.size) show(`번역 중 ${count}`);
       else {
         port?.disconnect();
         port = undefined;
         show(failed ? `번역 오류 ${failed}건 (${count})` : `화면 번역 완료 ${count}`, true);
       }
+      // 실행 장치는 알림에 적지 않고 자동 테스트가 읽을 수 있게만 남긴다.
+      if (backend) toast.dataset.backend = backend;
     }
 
     let lastScan = performance.now();

@@ -121,7 +121,8 @@ try {
     return copy.innerHTML;
   });
   assert.equal(source, original, '번역 중에도 원문과 링크 보존');
-  assert.match(last, /WebGPU/, `GPU로 실행되지 않음: ${last}`);
+  assert.equal(await toast.getAttribute('data-backend'), 'WebGPU', 'GPU로 실행되지 않음');
+  assert.doesNotMatch(last, /GPU|CPU/);
 
   assert.equal(await page.locator('.plamo-translation:visible').count(), ids.length, '완료 전에 모든 번역문 배치');
   const first = await translations.first().elementHandle();
@@ -356,11 +357,11 @@ try {
   await page.locator('article').evaluate(article => {
     article.innerHTML = '<p>Please check your settings.</p><p>The meeting will start tomorrow.</p>';
   });
-  for (const [device, backend] of [['cpu', /\(CPU\)/], ['auto', /\(WebGPU\)/]]) {
+  for (const [device, backend] of [['cpu', 'CPU'], ['auto', 'WebGPU']]) {
     await settings.selectOption('[name="device"]', device);
     await clickPopup('#translate');
     await waitForTranslation(120_000);
-    assert.match(await toast.textContent(), backend);
+    assert.equal(await toast.getAttribute('data-backend'), backend);
     assert.equal(await translations.count(), 2);
     await clickPopup('#restore');
     await translations.first().waitFor({ state: 'detached' });
@@ -376,7 +377,7 @@ try {
   await clickPopup('#translate');
   await waitForTranslation();
   assert.equal(await translations.count(), paragraphs.length);
-  assert.match(await toast.textContent(), /WebGPU/);
+  assert.equal(await toast.getAttribute('data-backend'), 'WebGPU');
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
 
