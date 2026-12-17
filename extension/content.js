@@ -12,8 +12,8 @@
   let port, toast, hideTimer;
   let stopPage;
 
-  function show(text, autoHide) {
-    if (autoHide && mounts.length) flushMounts();
+  function showDownload({ download, text }) {
+    if (!download) return;
     if (!toast) {
       toast = document.createElement('div');
       toast.className = 'notranslate';
@@ -25,7 +25,8 @@
     toast.textContent = `PLaMo: ${text}`;
     toast.style.display = 'block';
     clearTimeout(hideTimer);
-    if (autoHide) hideTimer = setTimeout(() => (toast.style.display = 'none'), 4000);
+    hideTimer = undefined;
+    if (download === 'complete') hideTimer = setTimeout(() => (toast.style.display = 'none'), 4000);
   }
 
   const targetScripts = {
@@ -351,8 +352,8 @@
     let jobs = [];
     const near = new Set();
     const sent = new Map();
-    let opening, frame, backend, scrolling;
-    let serial = 0, done = 0, failed = 0, total = 0;
+    let opening, frame, scrolling;
+    let serial = 0;
     let paused = false;
     let lastY = scrollY;
 
@@ -361,7 +362,7 @@
       port = undefined;
       for (const job of sent.values()) job.id = undefined;
       sent.clear();
-      total = done;
+      if (toast && !hideTimer) toast.style.display = 'none';
     }
 
     function schedule() {
@@ -458,7 +459,7 @@
             if (!signal.aborted && sent.size) {
               paused = true;
               cancelPending();
-              show('번역 엔진과 연결이 끊어졌습니다. 다시 시도하세요.');
+              console.error('번역 엔진과 연결이 끊어졌습니다. 다시 시도하세요.');
             }
             port = undefined;
           });
@@ -466,7 +467,7 @@
           pump();
         }).catch(e => {
           opening = false;
-          if (!signal.aborted) show('오류: ' + e.message);
+          if (!signal.aborted) console.error(e);
         });
         return;
       }
@@ -474,7 +475,6 @@
       for (const job of waiting) {
         if (sent.size >= 40 || ((visible || reading) && job.rank > 1)) break;
         job.id = ++serial;
-        total++;
         sent.set(job.id, job);
         port.postMessage({ id: job.id, text: job.text, context: job.context, lang, source, rank: job.rank });
       }
@@ -482,39 +482,32 @@
 
     function receive(msg) {
       if (signal.aborted) return;
-      if (msg.type === 'status') return show(msg.text);
+      if (msg.type === 'status') return showDownload(msg);
       if (msg.type === 'fatal') {
         paused = true;
         cancelPending();
-        return show(`모델을 불러오지 못했습니다: ${msg.error}`);
+        return console.error(`모델을 불러오지 못했습니다: ${msg.error}`);
       }
       const job = sent.get(msg.id);
       if (!job) return;
       sent.delete(msg.id);
       if (job.removed) {
-        total--;
         return schedule();
       }
       job.done = true;
       job.warning = msg.warning;
       if (msg.text) display(job, msg.text, lang, settings);
-      else failed++;
-      backend = msg.backend ?? backend;
-      done++;
+      else if (msg.error) console.error(msg.error);
       if (msg.text) requestAnimationFrame(() => {
         const span = job.anchor.nextSibling;
         if (translations.has(span)) job.span = span;
       });
       if (sent.size < 16) pump();
-      const count = `${done}/${total}`;
-      if (sent.size) show(`번역 중 ${count}`);
-      else {
+      if (!sent.size) {
         port?.disconnect();
         port = undefined;
-        show(failed ? `번역 오류 ${failed}건 (${count})` : `화면 번역 완료 ${count}`, true);
+        if (mounts.length) flushMounts();
       }
-      // 실행 장치는 알림에 적지 않고 자동 테스트가 읽을 수 있게만 남긴다.
-      if (backend) toast.dataset.backend = backend;
     }
 
     let lastScan = performance.now();
@@ -553,19 +546,17 @@
       cancelPending();
     };
     scan();
-    show(jobs.length ? '번역 준비 중…' : '번역할 텍스트가 없습니다.', true);
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
     if (msg?.type === 'plamo-state') return respond({ translated: Boolean(stopPage) });
     if (msg?.lang && msg.lang === msg.source && msg.type !== 'plamo-restore') {
-      return show('팝업에서 서로 다른 언어를 선택하세요.', true);
+      return console.warn('팝업에서 서로 다른 언어를 선택하세요.');
     }
     if (msg?.type === 'plamo-selection') translateSelection(msg);
-    if (msg?.type === 'plamo-translate') start(msg).catch((e) => show(`오류: ${e?.message ?? e}`));
+    if (msg?.type === 'plamo-translate') start(msg).catch(console.error);
     if (msg?.type === 'plamo-restore') {
       restore();
-      show('원문만 표시합니다.', true);
     }
     // 우클릭 메뉴가 번역과 원문 보기 중 맞는 항목을 표시하도록 알린다.
     if (msg?.type === 'plamo-translate' || msg?.type === 'plamo-restore') {

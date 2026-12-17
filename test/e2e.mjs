@@ -13,6 +13,14 @@ const profile = join(tmpdir(), 'plamo-translator-e2e-profile'); // 모델 캐시
 // 자동화에는 activeTab을 주는 사용자 클릭이 없으므로 테스트용 사본에만 호스트 권한을 넣는다.
 await rm(ext, { recursive: true, force: true });
 await cp(join(root, 'extension'), ext, { recursive: true });
+// 테스트 사본에서만 마지막 응답의 실행 장치를 기록한다.
+const content = join(ext, 'content.js');
+const flush = 'if (mounts.length) flushMounts();';
+const script = await readFile(content, 'utf8');
+assert.ok(script.includes(flush));
+await writeFile(content, script.replace(flush,
+  flush + ' document.documentElement.dataset.finishedBackend = msg.backend;'));
+
 const manifest = JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8'));
 manifest.host_permissions = ['http://127.0.0.1/*'];
 await writeFile(join(ext, 'manifest.json'), JSON.stringify(manifest));
@@ -53,6 +61,7 @@ try {
   const settings = await settingsTab;
   await settings.waitForURL(new URL('options.html', worker.url()).href);
   async function clickPopup(button, wait = 0) {
+    if (button === '#translate') await page.evaluate(() => delete document.documentElement.dataset.finishedBackend);
     await page.bringToFront();
     await worker.evaluate(async () => chrome.action.openPopup({ windowId: (await chrome.windows.getLastFocused()).id }));
     const options = { timeout: 5000, polling: 100 };
@@ -72,21 +81,13 @@ try {
   }
 
   async function waitForTranslation(timeout = 30_000) {
-    await page.waitForFunction(() =>
-      document.querySelector('div.notranslate[role=status]')?.textContent.includes('번역 완료'), null, { timeout });
+    await page.waitForFunction(() => document.documentElement.dataset.finishedBackend, null, { timeout });
   }
 
   const started = Date.now();
   await clickPopup('#translate');
-  const toast = page.locator('div.notranslate[role=status]');
-  let last = '';
-  while (!last.includes('번역 완료')) {
-    assert.ok(Date.now() - started < 20 * 60_000, `시간 초과: ${last}`);
-    assert.ok(!/오류|못했습니다|끊어졌습니다/.test(last), last);
-    await page.waitForTimeout(500);
-    const text = await toast.textContent();
-    if (text !== last) console.log('[toast]', (last = text));
-  }
+  await waitForTranslation(20 * 60_000);
+  const backendUsed = () => page.locator('html').getAttribute('data-finished-backend');
   console.log(`소요 시간 ${((Date.now() - started) / 1000).toFixed(1)}s`);
 
   const translations = page.locator('.plamo-translation');
@@ -121,8 +122,7 @@ try {
     return copy.innerHTML;
   });
   assert.equal(source, original, '번역 중에도 원문과 링크 보존');
-  assert.equal(await toast.getAttribute('data-backend'), 'WebGPU', 'GPU로 실행되지 않음');
-  assert.doesNotMatch(last, /GPU|CPU/);
+  assert.equal(await backendUsed(), 'WebGPU', 'GPU로 실행되지 않음');
 
   assert.equal(await page.locator('.plamo-translation:visible').count(), ids.length, '완료 전에 모든 번역문 배치');
   const first = await translations.first().elementHandle();
@@ -340,7 +340,7 @@ try {
   await clickPopup('#translate');
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
-  assert.match(await toast.textContent(), /원문만 표시/);
+  assert.equal(await page.locator('div.notranslate[role=status]:visible').count(), 0);
   await clickPopup('#translate');
   await waitForTranslation();
   const results = await translations.allTextContents();
@@ -361,7 +361,7 @@ try {
     await settings.selectOption('[name="device"]', device);
     await clickPopup('#translate');
     await waitForTranslation(120_000);
-    assert.equal(await toast.getAttribute('data-backend'), backend);
+    assert.equal(await backendUsed(), backend);
     assert.equal(await translations.count(), 2);
     await clickPopup('#restore');
     await translations.first().waitFor({ state: 'detached' });
@@ -377,7 +377,7 @@ try {
   await clickPopup('#translate');
   await waitForTranslation();
   assert.equal(await translations.count(), paragraphs.length);
-  assert.equal(await toast.getAttribute('data-backend'), 'WebGPU');
+  assert.equal(await backendUsed(), 'WebGPU');
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
 
@@ -386,7 +386,6 @@ try {
   await browser.send('Browser.crashGpuProcess');
   await waitForTranslation(180_000);
   assert.equal(await translations.count(), paragraphs.length);
-  console.log('실행 중 종료 뒤', await toast.textContent());
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
   console.log('PASS');
