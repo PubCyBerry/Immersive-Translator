@@ -9,8 +9,8 @@ import { validate } from './validation.js';
 import { download } from './download.js';
 
 // 병렬 요청이 같은 모델 버전을 받도록 리비전과 파일 크기를 함께 고정한다.
-const MODEL_SIZE = 573126848;
-const MODEL_FILE = 'plamo-3-translate-0.8b-Q4_K_M.gguf';
+const MODEL_SIZE = 547543232;
+const MODEL_FILE = 'plamo-3-translate-0.8b-Q4_0.gguf';
 const MODEL_URL = `https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/437115d67f543bcf630eac1cdc0735f8cdee4b2e/${MODEL_FILE}`;
 const IDLE_MS = 10 * 60 * 1000;
 let CONTEXT, PARALLEL, rate;
