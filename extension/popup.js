@@ -59,11 +59,9 @@ async function send(type) {
   const { settings } = preferences();
   try {
     const tab = await activeTab;
-    const auto = type === 'plamo-translate' && !source.value ? await detect() : '';
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-    await chrome.tabs.sendMessage(tab.id, {
-      type, source: source.value || (auto === select.value ? '' : auto), lang: select.value, settings,
-    });
+    // 감지한 언어는 지금 화면의 안내일 뿐이다. 한 페이지에 여러 언어가 있을 수 있어 자동이면 모델이 문단마다 판단한다.
+    await chrome.tabs.sendMessage(tab.id, { type, source: source.value, lang: select.value, settings });
     close();
   } catch (e) {
     status.textContent = `이 페이지에서는 실행할 수 없습니다. (${e?.message ?? e})`;

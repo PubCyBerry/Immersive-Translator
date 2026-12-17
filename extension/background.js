@@ -1,5 +1,3 @@
-import { pageLanguage } from './languages.js';
-
 // 모델은 offscreen 문서에서 실행한다: WebGPU를 쓸 수 있고 service worker가 종료돼도 살아 있다.
 let creating;
 
@@ -59,10 +57,7 @@ async function runMenu(info, tab) {
   if (type === selectionMenu && !info.selectionText?.trim()) return;
   if (type === pageMenu && (await translated(tab.id))) type = 'plamo-restore';
   const frameId = type === selectionMenu ? (info.frameId ?? 0) : 0;
-  const { source: saved, lang, settings } = await readPreferences();
-  // 선택 영역은 주변 문단과 언어가 다를 수 있어 모델이 직접 감지한다.
-  const detected = !saved && type === pageMenu ? await pageLanguage(tab.id) : '';
-  const source = saved || (detected === lang ? '' : detected);
+  const { source, lang, settings } = await readPreferences();
   await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frameId] }, files: ['content.js'] });
   await chrome.tabs.sendMessage(tab.id, { type, source, lang, settings, text: info.selectionText }, { frameId });
 }

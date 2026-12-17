@@ -286,8 +286,19 @@ try {
     const [tab] = await chrome.tabs.query({ url });
     chrome.contextMenus.onClicked.dispatch({ menuItemId: 'plamo-translate' }, tab);
   }, url);
+  // 자동이면 화면에서 감지한 언어를 싣지 않고 모델이 문단마다 판단한다.
+  await controller.selectOption('#source', '');
+  await worker.evaluate(() => {
+    const send = chrome.tabs.sendMessage.bind(chrome.tabs);
+    chrome.tabs.sendMessage = (id, message, ...rest) => {
+      if (message.type === 'plamo-translate') globalThis.request = message;
+      return send(id, message, ...rest);
+    };
+  });
   await clickPageMenu();
   await page.locator('#new .plamo-translation').waitFor({ timeout: 6000 });
+  assert.deepEqual(await worker.evaluate(() => [request.source, request.lang]), ['', 'ko']);
+  await controller.selectOption('#source', 'en');
   await pageMenu('원문 보기');
   await controller.bringToFront();
   await pageMenu('번역');
