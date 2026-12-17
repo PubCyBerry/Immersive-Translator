@@ -7,8 +7,8 @@ export function threads(cores) {
 // 문맥 크기, 동시에 처리할 요청 수, GPU 사용 여부를 장치에 맞춰 고른다. device가 'cpu'면 GPU가 있어도 쓰지 않는다.
 export function hardware(adapter, cores, device) {
   if (device === 'cpu' || !adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) {
-    // CPU에서도 두 문단을 묶어 처리하면 하나씩 처리할 때보다 전체 시간이 줄어든다.
-    return { context: 8192, slots: 2, gpu: false, threads: threads(cores) };
+    // 코어가 두 개 이상이면 짧은 문단을 위한 세 번째 슬롯을 허용한다.
+    return { context: 8192, slots: cores >= 2 ? 3 : 2, gpu: false, threads: threads(cores) };
   }
   const small = adapter.limits.maxBufferSize < 2 ** 30 || cores <= 4;
   return small ? { context: 8192, slots: 6, gpu: true } : { context: 16384, slots: 24, gpu: true };

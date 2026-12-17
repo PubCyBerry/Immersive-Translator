@@ -320,7 +320,9 @@ chrome.runtime.onConnect.addListener(port => {
     for (const [index, piece] of pieces.entries()) {
       const estimate = 128 + encoder.encode(clean(context + piece)).length + maxTokens(piece.length);
       const solo = first && pieces.length === 1 && estimate <= 1024 && rank <= 1;
-      const cost = solo ? CONTEXT : Math.min(CONTEXT, Math.max(Math.floor(CONTEXT / PARALLEL), estimate));
+      // CPU에서 긴 문단은 기존 두 슬롯의 예산을 유지하고 짧은 문단만 세 개까지 묶는다.
+      const width = !gpuLayers && estimate > 1024 ? Math.min(2, PARALLEL) : PARALLEL;
+      const cost = solo ? CONTEXT : Math.min(CONTEXT, Math.max(Math.floor(CONTEXT / width), estimate));
       first = false;
       const part = { cost, rank, time: performance.now(), signal, fail, run: () => run(index, piece, part) };
       request.parts.push(part);
