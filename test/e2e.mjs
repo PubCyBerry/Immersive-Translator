@@ -52,7 +52,11 @@ try {
     (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length === 1,
     null, { timeout: 5000 });
   await controller.goto(new URL('popup.html', worker.url()).href);
-  await controller.evaluate(() => localStorage.clear());
+  // 본문 추출을 보는 검사는 본문 우선으로, 기본값인 주변 영역 포함은 아래에서 따로 확인한다.
+  await controller.evaluate(() => {
+    localStorage.clear();
+    localStorage.scope = 'main';
+  });
   await controller.reload();
   assert.equal(await controller.inputValue('#source'), '');
   await controller.selectOption('#lang', 'ko');
@@ -178,16 +182,62 @@ try {
   await clickPopup('#translate');
   await waitForTranslation();
   assert.ok(await page.locator('#toc .plamo-translation').isVisible());
-  assert.equal(await page.locator('table .plamo-translation, nav .plamo-translation').count(), 0);
+  assert.equal(await page.locator('table .plamo-translation').count(), 0);
+  assert.ok(await page.locator('nav .plamo-translation').isVisible());
   assert.equal(await page.locator('h2 .plamo-translation').evaluate(el => el.style.display), 'block');
   assert.deepEqual(await page.locator('p .plamo-translation').evaluate(el => [el.style.fontSize, el.style.marginBlockStart]), ['90%', '0.8em']);
   await settings.click('button[type="reset"]');
   await settings.reload();
-  assert.equal(await settings.inputValue('[name="scope"]'), 'main');
+  assert.equal(await settings.inputValue('[name="scope"]'), 'page');
+  assert.match(await settings.inputValue('[name="instruction"]'), /^고유명사는 .*유지하세요\.$/);
+  assert.equal(await settings.evaluate(() => localStorage.length), 2, '팝업에서 고른 언어만 남음');
   // 저장된 값이 없으면 번역할 때 모델을 불러오고 쓰지 않으면 해제한다.
   assert.equal(await settings.inputValue('[name="preload"]'), 'idle');
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
+
+  // 저장된 설정이 없으면 메뉴, 버튼, 입력란 안내 문구까지 번역한다.
+  await page.goto(url);
+  await page.locator('nav').evaluate(nav => nav.insertAdjacentHTML('beforeend',
+    '<button id="save">Save changes</button><input id="search" placeholder="Search the documentation">'));
+  await clickPopup('#translate');
+  await waitForTranslation();
+  for (const selector of ['nav', '#save', 'td', 'aside', '#para']) {
+    assert.match(await page.locator(`${selector} > .plamo-translation`).first().innerText(), /[가-힣]/, selector);
+  }
+  assert.match(await page.locator('#search').getAttribute('placeholder'), /^Search the documentation \(.*[가-힣].*\)$/);
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+  assert.equal(await page.locator('#search').getAttribute('placeholder'), 'Search the documentation');
+  await settings.selectOption('[name="scope"]', 'main');
+
+  // 번역 옵션은 모델 카드의 예문으로 확인한다.
+  async function translateWith({ source, lang, text, ...options }) {
+    await controller.selectOption('#source', source);
+    await controller.selectOption('#lang', lang);
+    for (const [name, value] of Object.entries(options)) await settings.fill(`[name="${name}"]`, value);
+    await page.locator('article').evaluate((article, text) => {
+      article.replaceChildren(Object.assign(document.createElement('p'), { id: 'option', textContent: text }));
+    }, text);
+    await clickPopup('#translate');
+    await waitForTranslation();
+    const result = await page.locator('#option .plamo-translation').textContent();
+    await clickPopup('#restore');
+    await translations.first().waitFor({ state: 'detached' });
+    console.log(JSON.stringify(options), '=>', result);
+    return result;
+  }
+  const term = { source: 'ja', lang: 'en', text: 'プロジェクトの管理画面を開いてください。' };
+  assert.match(await translateWith({ ...term, glossary: '管理画面 = dashboard' }), /dashboard/i);
+  assert.match(await translateWith({ ...term, glossary: '管理画面 = control center' }), /control center/i);
+  const paper = { source: 'ja', lang: 'en', text: 'かみを切りました。', glossary: '' };
+  // 양자화한 0.8B 모델은 지침을 참고만 하므로, 지침이 전달돼 결과가 달라지는지만 본다.
+  assert.notEqual(await translateWith({ ...paper, instruction: '工作で折り紙を作っています。' }),
+    await translateWith({ ...paper, instruction: '' }));
+  await settings.click('button[type="reset"]');
+  await settings.selectOption('[name="scope"]', 'main');
+  await controller.selectOption('#source', 'en');
+  await controller.selectOption('#lang', 'ko');
 
   await page.locator('article').evaluate(el => {
     el.innerHTML = '<p id="new">The meeting will start tomorrow.</p>';
@@ -208,7 +258,7 @@ try {
   assert.ok(selected);
   await worker.evaluate(async ({ url, selected }) => {
     const [tab] = await chrome.tabs.query({ url });
-    await runMenu({ menuItemId: 'plamo-selection', selectionText: selected, frameId: 0 }, tab);
+    chrome.contextMenus.onClicked.dispatch({ menuItemId: 'plamo-selection', selectionText: selected, frameId: 0 }, tab);
   }, { url, selected });
   await bubble.filter({ hasText: '회의' }).waitFor({ timeout: 6000 });
   assert.equal(await bubble.getAttribute('lang'), 'ko');
@@ -234,7 +284,7 @@ try {
   }
   const clickPageMenu = () => worker.evaluate(async url => {
     const [tab] = await chrome.tabs.query({ url });
-    await runMenu({ menuItemId: 'plamo-translate' }, tab);
+    chrome.contextMenus.onClicked.dispatch({ menuItemId: 'plamo-translate' }, tab);
   }, url);
   await clickPageMenu();
   await page.locator('#new .plamo-translation').waitFor({ timeout: 6000 });

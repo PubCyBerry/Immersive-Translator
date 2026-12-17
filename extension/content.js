@@ -4,11 +4,18 @@
   globalThis.__plamoTranslator = true;
 
   const SKIP =
-    'script,style,noscript,template,textarea,select,button,nav,footer,body>header,pre,svg,math,kbd,samp,' +
-    '[role="navigation"],[role="tablist"],[role="toolbar"],[role="menu"],[role="button"],[role="search"],[role="banner"],' +
-    '[contenteditable]:not([contenteditable="false"]),[translate="no"],.notranslate,.sr-only,.visually-hidden,[aria-hidden="true"]';
+    'script,style,noscript,template,textarea,select,pre,svg,math,mjx-container,.MathJax,.katex,kbd,samp,rt,rp,' +
+    '[contenteditable]:not([contenteditable="false"]),[translate="no"],.notranslate,.sr-only,.visually-hidden,' +
+    // GitHub의 파일 목록, 파일 트리, 경로, 커밋 작성자는 이름이므로 옮기지 않는다.
+    '.react-directory-filename-column,[role="tree"][aria-label="Files"],[data-testid^="breadcrumbs"],[class*="CommitAttributionContainer"]';
+  // 본문 주변의 메뉴와 버튼. 본문 우선에서는 제외하고, 주변 영역 포함에서는 본문 다음 순서로 번역한다.
+  const AROUND =
+    'button,nav,footer,body>header,aside,#toc,.toc,.sidebar,.table-of-contents,[role="complementary"],' +
+    '[role="navigation"],[role="tablist"],[role="toolbar"],[role="menu"],[role="button"],[role="search"],[role="banner"]';
   const HEADING = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
   const translations = new Map();
+  // 입력란에는 요소를 넣을 수 없어 안내 문구 뒤에 번역을 덧붙이고, 되돌릴 원문을 보관한다.
+  const placeholders = new Map();
   let port, toast, hideTimer;
   let stopPage;
 
@@ -45,22 +52,41 @@
     return targetScripts[lang]?.test(letters);
   }
 
+  function placeholder(el) {
+    const saved = placeholders.get(el);
+    return (saved?.shown === el.placeholder ? saved.text : el.placeholder ?? '').trim();
+  }
+
+  // 화면 낭독기에만 읽히도록 1px로 접어 둔 글, 글자를 그림으로 바꾸는 아이콘 글꼴, 그림자 DOM이 대신 그려
+  // 화면에 나오지 않는 대체 글은 읽을 수 있는 글이 아니다.
+  function unreadable(el, style) {
+    return (el.shadowRoot && !el.shadowRoot.querySelector('slot')) ||
+      (style.overflow !== 'visible' && el.offsetWidth <= 1 && el.offsetHeight <= 1) ||
+      /^["']?[^"',]*(icon|symbol|awesome)/i.test(style.fontFamily);
+  }
+
+  const isFocused = settings => settings.scope === 'main';
+  const skipped = settings => SKIP + (isFocused(settings) ? ',[aria-hidden="true"],' + AROUND : '') +
+    (settings.tables === 'skip' ? ',table,[role="table"]' : '') +
+    (settings.headings === 'skip' ? ',' + HEADING : '');
+
   // 링크와 강조 안의 글도 같은 문단으로 묶되 중첩된 블록은 따로 번역한다.
   function collect(settings) {
     let section = '', previous = '';
     const jobs = [];
-    const focused = settings.scope !== 'page';
-    const skip = SKIP + (focused ? ',aside,[role="complementary"],#toc,.toc,.sidebar,.table-of-contents' : '') +
-      (settings.tables === 'skip' ? ',table,[role="table"]' : '') +
-      (settings.headings === 'skip' ? ',' + HEADING : '');
+    const focused = isFocused(settings);
+    const skip = skipped(settings);
+    const main = document.querySelector('main,[role="main"]');
     function block(el) {
       let nodes = [];
       let anchor;
       function flush() {
         const links = [];
         const codes = [];
+        // 번역문이 모양을 따라갈 원문 요소: 가장 긴 일반 글, 링크, 굵은 글씨, 각주 번호
+        const looks = { base: el, links: [], bolds: [], notes: new Map() };
         let prose = false;
-        let bold = false;
+        let longest = 0;
         const text = nodes.map(([node, value]) => {
           if (node.nodeName === 'BR') return ' ';
           const parent = node.parentElement;
@@ -69,15 +95,30 @@
             return `\`${value}\``;
           }
           if (/\p{L}/u.test(value)) prose = true;
-          if (parent.childNodes.length !== 1 || parent === el) return value;
+          const sup = parent.closest('sup');
+          if (sup && el !== sup && el.contains(sup)) {
+            const note = sup.textContent.match(NOTE);
+            if (note && /[\p{L}\p{N}]/u.test(value)) looks.notes.set(noteKey(note[1]), [sup, parent]);
+            return value;
+          }
+          const plain = () => {
+            if (value.trim().length > longest) {
+              longest = value.trim().length;
+              looks.base = parent;
+            }
+            return value;
+          };
+          if (parent.childNodes.length !== 1 || parent === el) return plain();
           if (parent.matches('strong,b')) {
-            bold = true;
+            looks.bolds.push(parent);
             return `**${value}**`;
           }
-          if (parent.matches('a[href]') && /^https?:$/.test(parent.protocol)) {
+          // 대괄호가 든 글은 링크 표기와 섞이고, 괄호만 있는 링크는 옮길 글이 없다.
+          if (parent.matches('a[href]') && /^https?:$/.test(parent.protocol) && /^[^[\]]*[\p{L}\p{N}][^[\]]*$/u.test(value)) {
+            looks.links.push(parent);
             return `[${value}](${links.push(parent.href)})`;
           }
-          return value;
+          return plain();
         }).join('').replace(/\s+/g, ' ').trim();
         if (prose) {
           const heading = el.closest(HEADING);
@@ -89,7 +130,9 @@
             ? [document.title.slice(0, 64), section.slice(0, 80), previous.slice(-96)].filter(Boolean).join('\n') : '';
           if (el.matches('p,blockquote') && text.length > 55) previous = text;
           const top = el.getBoundingClientRect().top;
-          jobs.push({ el, anchor, nodes, text, links, codes, bold, context, order: top < 0 ? top + 1e7 : top });
+          jobs.push({ el, anchor, nodes, text, links, codes, looks, context,
+            around: Boolean(el.closest(AROUND) || (main && !main.contains(el))),
+            order: top < 0 ? top + 1e7 : top });
         }
         nodes = [];
       }
@@ -99,11 +142,22 @@
           anchor = child;
           return;
         }
-        if (node.nodeType !== Node.ELEMENT_NODE || node.matches(skip)) return;
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        const field = !focused && node.matches('input,textarea') && !node.closest('.notranslate,[translate="no"]');
+        if (!field && node.matches(skip)) return;
         const style = getComputedStyle(node);
-        if (style.display === 'none' || style.visibility !== 'visible' || style.contentVisibility === 'hidden') return;
+        if (style.display === 'none' || style.visibility !== 'visible' || style.contentVisibility === 'hidden' ||
+            unreadable(node, style)) return;
+        if (field) {
+          const text = placeholder(node);
+          if (/\p{L}/u.test(text)) {
+            jobs.push({ el: node, anchor: node, nodes: [[node, text]], text, links: [], codes: [], context: '',
+              around: true, order: node.getBoundingClientRect().top });
+          }
+          return;
+        }
         if (node.matches('code') && style.display !== 'inline') return;
-        if (style.display === 'inline' || style.display === 'contents') {
+        if (/^(inline|contents|ruby.*)$/.test(style.display)) {
           for (const inner of node.childNodes) visit(inner, child);
         } else {
           flush();
@@ -118,7 +172,7 @@
     if (focused && repo) {
       root = repo.querySelector('article.markdown-body');
     } else if (focused) {
-      root = document.querySelector('main,[role="main"]') ?? root;
+      root = main ?? root;
       const articles = [...root.querySelectorAll('article,[role="article"]')].filter(
         el => !el.closest(skip) && el.checkVisibility() && el.querySelector('p,h1,h2,li'),
       );
@@ -137,6 +191,8 @@
     mounts.length = 0;
     for (const translation of translations.keys()) translation.remove();
     translations.clear();
+    for (const [el, { text, shown }] of placeholders) if (el.placeholder === shown) el.placeholder = text;
+    placeholders.clear();
   }
 
   let bubble, quickPort, quickId = 0;
@@ -206,31 +262,66 @@
     }
   }, true);
 
+  // 한 줄짜리 글에 폭을 맞춘 항목은 번역문을 아래에 넣으면 그 폭에 갇혀 글자마다 줄이 바뀐다.
+  function snug(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const text = range.getBoundingClientRect();
+    return text.height < parseFloat(getComputedStyle(el).fontSize) * 2 && el.clientWidth < text.width + 24;
+  }
+
+  // 각주 번호는 '[3]'이나 '[注釈 3]'처럼 쓰며, 번역으로 앞말이 바뀌어도 번호로 원문과 짝을 찾는다.
+  const NOTE = /^\s*\[([^[\]]{1,20})\]\s*$/;
+  const noteKey = text => text.match(/\d+(?=\s*$)/)?.[0] ?? text.trim();
+
   function layout(el, heading, settings) {
     const style = getComputedStyle(el);
     if (heading && settings.headings === 'below') return 'paragraph';
-    if (style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap') return 'ellipsis';
-    if (style.whiteSpace === 'nowrap' || style.display === 'inline-block' ||
-        (style.display.includes('flex') && style.flexDirection.startsWith('row')) ||
-        el.matches('a[href], a[href] > span')) return 'label';
-    if (heading) return 'heading';
-    return 'paragraph';
+    const isRow = style => style.display.includes('flex') && style.flexDirection.startsWith('row');
+    const row = isRow(style);
+    if (style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && !row && !el.matches('button')) return 'ellipsis';
+    if (style.whiteSpace === 'nowrap' || row || (!heading && isRow(getComputedStyle(el.parentElement)) && snug(el))) return 'label';
+    if (!heading && el.closest(AROUND)) return 'menu';
+    if (style.display === 'inline-block' || el.matches('a[href], a[href] > span')) return 'label';
+    return heading ? 'heading' : 'paragraph';
   }
+
+  // 제목과 메뉴는 번역문을 원문 오른쪽에 놓고, 한 줄에 들어가지 않을 때만 아래로 내린다.
+  function wraps(span) {
+    const { mode } = translations.get(span);
+    if (mode !== 'heading' && mode !== 'menu') return false;
+    if (span.getClientRects().length > 1) return true;
+    const el = span.parentElement;
+    const size = parseFloat(getComputedStyle(el).fontSize);
+    if (mode === 'heading') return span.getBoundingClientRect().top > el.getBoundingClientRect().top + size;
+    const range = document.createRange();
+    range.setStart(el, 0);
+    range.setEndBefore(span);
+    const source = range.getBoundingClientRect();
+    return source.height > size * 2 || span.getBoundingClientRect().top > source.bottom - 2;
+  }
+
+  // display: contents인 요소는 상자가 없고 그 자식이 행에 바로 놓인다.
+  const items = box => [...box.children].flatMap(child => getComputedStyle(child).display === 'contents' ? items(child) : child);
 
   // 고정 높이 행이나 좁은 링크가 번역문을 수용하지 못하면 원문을 우선한다.
   function fits(span) {
     const rect = span.getBoundingClientRect();
+    // 사이트가 원문 블록을 상자 밖까지 넓게 배치했으면 번역문도 그 폭까지 허용한다.
+    const el = span.parentElement;
+    const own = /^(block|list-item)$/.test(getComputedStyle(el).display) && span.style.display === 'block' && el.getBoundingClientRect();
     for (let box = span.parentElement; box && box !== document.body; box = box.parentElement) {
       if (!box.clientHeight) continue;
       const style = getComputedStyle(box);
       if (/auto|scroll/.test(style.overflowY)) break;
       const bounds = box.getBoundingClientRect();
       if (rect.top < bounds.top - 2 || rect.bottom > bounds.bottom + 2 ||
-          rect.left < bounds.left - 2 || rect.right > bounds.right + 2) return false;
+          rect.left < (own ? Math.min(bounds.left, own.left) : bounds.left) - 2 ||
+          rect.right > (own ? Math.max(bounds.right, own.right) : bounds.right) + 2) return false;
       if (bounds.height > rect.height * 4) break;
       if (/flex|grid/.test(style.display) && style.overflowX === 'visible' && box.scrollWidth > box.clientWidth + 2) {
         // 음수 여백으로 행 밖에 걸쳐 둔 아이콘은 원래 위치를 허용한다.
-        for (const child of box.children) {
+        for (const child of items(box)) {
           const item = getComputedStyle(child);
           if (item.position === 'absolute' || item.position === 'fixed' || !child.getClientRects().length) continue;
           const edge = child.getBoundingClientRect();
@@ -243,18 +334,40 @@
   }
 
   function position(spans) {
-    const wrap = spans.filter(span => {
-      if (translations.get(span).mode !== 'heading') return false;
-      const el = span.parentElement;
-      return span.getClientRects().length > 1 ||
-        span.getBoundingClientRect().top > el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).fontSize);
-    });
-    for (const span of wrap) {
+    for (const span of spans.filter(wraps)) {
       span.style.display = 'block';
       span.style.marginInlineStart = '0';
-      span.style.marginBlockStart = '0.2em';
     }
-    for (const span of spans.filter(span => !fits(span))) span.style.display = 'none';
+    const tight = spans.filter(span => !fits(span));
+    // 높이가 고정된 말줄임 항목은 아래에 자리가 없으므로 원문 옆에 놓아 본다.
+    for (const span of tight) {
+      if (translations.get(span).mode !== 'ellipsis') continue;
+      Object.assign(span.style, { display: 'inline', contain: 'none', overflow: 'visible', marginInlineStart: '0.35em' });
+    }
+    // 하나를 숨기면 나머지가 들어갈 수 있으므로 뒤에서부터 다시 확인하면서 숨긴다.
+    for (const span of tight.reverse()) if (!fits(span)) span.style.display = 'none';
+  }
+
+  const LOOK = ['color', 'fontFamily', 'fontStyle', 'fontWeight', 'letterSpacing', 'textTransform'];
+
+  // 원문 글자와 다르게 보이는 속성만 맞춘다. 같은 값은 적지 않아야 사이트의 테마나 링크 효과가 번역문에도 적용된다.
+  function match(pairs) {
+    const changes = pairs.map(([target, source, scale]) => {
+      const now = getComputedStyle(target);
+      const want = getComputedStyle(source);
+      const keys = [...LOOK];
+      // 원문 요소 안에 넣은 번역문에는 밑줄이 이미 이어진다.
+      if (!source.contains(target)) keys.push('textDecorationLine');
+      if (target.matches('sup')) keys.push('verticalAlign');
+      const change = Object.fromEntries(keys.filter(key => now[key] !== want[key]).map(key => [key, want[key]]));
+      const size = parseFloat(want.fontSize) * scale;
+      if (Math.abs(parseFloat(now.fontSize) - size) > 0.1) change.fontSize = size + 'px';
+      let opacity = 1;
+      for (let el = source; el && !el.contains(target); el = el.parentElement) opacity *= getComputedStyle(el).opacity;
+      if (opacity < 1 && target.matches('.plamo-translation')) change.opacity = opacity;
+      return [target, change];
+    });
+    for (const [target, change] of changes) Object.assign(target.style, change);
   }
 
   const mounts = [];
@@ -264,13 +377,17 @@
     cancelAnimationFrame(paint);
     paint = undefined;
     const spans = [];
-    for (const { el, anchor, nodes, translation, mode } of mounts.splice(0)) {
+    const pairs = [];
+    for (const { el, anchor, nodes, translation, mode, looks } of mounts.splice(0)) {
       if (!el.isConnected || anchor.parentNode !== el ||
           nodes.some(([node, value]) => !el.contains(node) || node.nodeValue !== value)) continue;
       anchor.after(translation);
-      translations.set(translation, { mode, css: translation.style.cssText });
+      translations.set(translation, { mode });
       spans.push(translation);
+      pairs.push(...looks);
     }
+    match(pairs);
+    for (const span of spans) translations.get(span).css = span.style.cssText;
     position(spans);
   }
 
@@ -287,7 +404,15 @@
     }, 150);
   });
 
-  function display({ el, anchor, nodes, links, codes, bold, warning }, text, lang, settings) {
+  function display({ el, anchor, nodes, links, codes, looks, warning }, text, lang, settings) {
+    if (el.matches('input,textarea')) {
+      const [[, original]] = nodes;
+      if (placeholder(el) !== original || text === original) return;
+      const shown = `${original} (${text})`;
+      placeholders.set(el, { text: original, shown });
+      el.placeholder = shown;
+      return;
+    }
     if (!el.isConnected || anchor.parentNode !== el ||
         nodes.some(([node, value]) => !el.contains(node) || node.nodeValue !== value)) return;
     const translation = document.createElement('span');
@@ -297,35 +422,51 @@
     const heading = el.closest(HEADING);
     const mode = layout(el, heading, settings);
     const style = translation.style;
-    style.cssText = 'font:inherit;color:inherit;overflow-wrap:anywhere;text-transform:none;box-sizing:border-box;min-width:0;max-width:100%;white-space:normal';
+    style.cssText = 'font:inherit;color:inherit;overflow-wrap:anywhere;box-sizing:border-box;min-width:0;max-width:100%;white-space:normal';
     style.fontSize = (settings.size ?? '100') + '%';
     if (lang === 'ko') style.wordBreak = 'keep-all';
-    if (mode === 'label' || mode === 'heading') {
+    // 제목과 메뉴가 인라인일 때는 위 간격이 적용되지 않고, 아래로 내려갈 때만 쓰인다.
+    if (mode !== 'ellipsis' && mode !== 'label') style.marginBlockStart = heading ? '0.2em' : (settings.gap ?? '0.45') + 'em';
+    if (mode === 'label' || mode === 'heading' || mode === 'menu') {
       style.display = 'inline';
-      style.marginInlineStart = mode === 'label' ? '0.35em' : '0.55em';
+      style.marginInlineStart = mode === 'heading' ? '0.55em' : '0.35em';
       if (mode === 'label') {
         style.whiteSpace = 'nowrap';
         style.flexShrink = '0';
       }
     } else {
       style.display = 'block';
-      if (mode === 'ellipsis') {
-        style.cssText += 'contain:inline-size;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-      } else {
-        style.marginBlockStart = heading ? '0.2em' : (settings.gap ?? '0.45') + 'em';
-      }
+      if (mode === 'ellipsis') style.cssText += 'contain:inline-size;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
     }
     let codeIndex = 0;
+    let boldIndex = 0;
+    const scale = (settings.size ?? 100) / 100;
+    const pairs = [[translation, looks.base, scale]];
     // 모델 출력은 텍스트로만 사용하고 주소와 코드 원문은 페이지에서 가져온다.
     let offset = 0;
-    for (const match of text.matchAll(/\[([^\]]+)\]\((\d+)\)|\*\*(.+?)\*\*|`([^`]+)`/g)) {
-      const [, label, number, strong, code] = match;
+    for (const match of text.matchAll(/\[([^\]]+)\]\((\d+)\)|\*\*(.+?)\*\*|`([^`]+)`|\[([^[\]]{1,20})\]/g)) {
+      const [, label, number, strong, code, note] = match;
+      if (note) {
+        const [source, inner] = looks.notes.get(noteKey(note)) ?? [];
+        if (!source) continue;
+        const sup = document.createElement('sup');
+        const cite = source.querySelector('a[href]');
+        const mark = document.createElement(cite && /^https?:$/.test(cite.protocol) ? 'a' : 'span');
+        if (mark.matches('a')) mark.href = cite.href;
+        mark.textContent = `[${note.trim()}]`;
+        sup.append(mark);
+        pairs.push([sup, source, scale], [mark, inner, scale]);
+        translation.append(text.slice(offset, match.index), sup);
+        offset = match.index + match[0].length;
+        continue;
+      }
       const href = links[Number(number) - 1];
-      if ((label && !href) || (strong && !bold) || (code && !codes.length)) continue;
+      if ((label && !href) || (strong && !looks.bolds.length) || (code && !codes.length)) continue;
       const inline = document.createElement(label ? 'a' : strong ? 'strong' : 'code');
       if (label) inline.href = href;
       inline.textContent = label || strong || (codes.includes(code) ? code : codes[codeIndex] ?? code);
       if (code) codeIndex++;
+      else pairs.push([inline, label ? looks.links[Number(number) - 1] : looks.bolds[Math.min(boldIndex++, looks.bolds.length - 1)], scale]);
       translation.append(text.slice(offset, match.index), inline);
       offset = match.index + match[0].length;
     }
@@ -340,12 +481,13 @@
       translation.append(mark);
     }
     if (mode === 'ellipsis') translation.title = translation.textContent;
-    mounts.push({ el, anchor, nodes, translation, mode });
+    mounts.push({ el, anchor, nodes, translation, mode, looks: pairs });
     paint ??= requestAnimationFrame(flushMounts);
   }
 
   async function start({ lang, source, settings = {} }) {
     restore();
+    const skip = skipped(settings);
     const controller = new AbortController();
     const { signal } = controller;
     let timer;
@@ -471,7 +613,7 @@
         });
         return;
       }
-      waiting.sort((a, b) => a.rank - b.rank || Number(!a.el.closest(HEADING)) - Number(!b.el.closest(HEADING)));
+      waiting.sort((a, b) => a.rank - b.rank || a.around - b.around || Number(!a.el.closest(HEADING)) - Number(!b.el.closest(HEADING)));
       for (const job of waiting) {
         if (sent.size >= 40 || ((visible || reading) && job.rank > 1)) break;
         job.id = ++serial;
@@ -513,7 +655,7 @@
     let lastScan = performance.now();
     const observer = new MutationObserver(records => {
       const changed = records.some(r => {
-        if (r.target.parentElement?.closest(SKIP)) return false;
+        if (r.target.parentElement?.closest(skip)) return false;
         if (r.type === 'attributes') return !r.target.matches('.plamo-translation');
         if (r.type === 'characterData') return true;
         return [...r.addedNodes, ...r.removedNodes].some(n => !n.matches?.('.plamo-translation'));

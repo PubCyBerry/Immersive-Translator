@@ -9,7 +9,7 @@
 
 ## 설치 방법
 
-1. [설치용 ZIP](https://github.com/PubCyBerry/PLaMo-Translator/releases/latest/download/PLaMo-Translator.zip)을 내려받아 압축을 풉니다.
+1. [설치용 ZIP](https://github.com/PubCyBerry/Immersive-Translator/releases/latest/download/PLaMo-Translator.zip)을 내려받아 압축을 풉니다.
 2. 크롬 주소창에 `chrome://extensions`를 입력하고 **개발자 모드**를 켭니다.
 3. **압축해제된 확장 프로그램을 로드합니다** 버튼을 누르고 `manifest.json`이 있는 폴더를 선택합니다.
 4. 번역할 웹페이지에서 우클릭하고 **번역**을 누릅니다. 글을 드래그한 뒤 우클릭하면 선택 영역만 번역합니다.
@@ -19,7 +19,7 @@
 
 ### 번역 품질
 
-사용 모델: [PLaMo 3 Translate 0.8B GGUF Q4_K_M](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF)
+사용 모델: [PLaMo 3 Translate 0.8B GGUF Q4_K_M](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) (Built with PLaMo, [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en))
 
 ![영어와 일본어 간 번역 및 다국어 번역에서 세 모델의 점수를 비교한 그래프](docs/images/translation-quality.svg)
 
