@@ -40,7 +40,7 @@ function touch() {
 let loading = '';
 function broadcast(msg) {
   touch();
-  if (msg.type === 'status') loading = msg.text;
+  if (msg.type === 'status') loading = msg;
   for (const port of ports) port.postMessage(msg);
 }
 
@@ -67,11 +67,12 @@ async function modelFile(cachedOnly = false) {
     transform(chunk, controller) {
       loaded += chunk.byteLength;
       const pct = total ? Math.floor((loaded / total) * 100) : 0;
-      if (pct !== shown) broadcast({ type: 'status', text: `모델 다운로드 중 ${(shown = pct)}% (최초 1회, 약 570MB)` });
+      if (pct !== shown) broadcast({ type: 'status', download: 'progress', text: `모델 다운로드 중 ${(shown = pct)}% (최초 1회, 약 570MB)` });
       controller.enqueue(chunk);
     },
   });
   await res.body.pipeThrough(progress).pipeTo(await handle.createWritable());
+  broadcast({ type: 'status', download: 'complete', text: '모델 다운로드 완료' });
   return handle.getFile();
 }
 
@@ -307,7 +308,7 @@ chrome.runtime.onConnect.addListener(port => {
         !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
       return port.postMessage({ id, error: '잘못된 번역 요청' });
     }
-    if (!greeted && loading) port.postMessage({ type: 'status', text: loading });
+    if (!greeted && loading) port.postMessage(loading);
     greeted = true;
     if (failed || !(await loadModel().catch(fail)) || signal.aborted) return;
     const key = JSON.stringify([source, lang, text, context]);
