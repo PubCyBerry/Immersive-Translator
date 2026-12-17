@@ -1,5 +1,5 @@
 // 긴 요청도 1초 이상 기다렸다면 먼저 공간을 확보한다.
-export function take(queue, available, now) {
+export function take(queue, available, now, reuse) {
   let best = -1;
   let score = Infinity;
   for (let i = 0; i < queue.length; i++) {
@@ -14,6 +14,20 @@ export function take(queue, available, now) {
     if (priority < score) {
       best = i;
       score = priority;
+    }
+  }
+  // 방금 비운 슬롯과 같은 문맥을 우선하되, 원래 순서의 요청을 두 번 미루지 않는다.
+  const head = queue[best];
+  if (head && reuse?.context && head.context !== reuse.context && !head.deferred &&
+      head.rank === reuse.rank && head.signal === reuse.signal && head.cost <= available) {
+    for (let i = best + 1; i < Math.min(queue.length, best + 5); i++) {
+      const job = queue[i];
+      if (job.signal !== head.signal || job.rank !== head.rank || job.deferred) break;
+      if (job.context === reuse.context && job.cost <= available) {
+        head.deferred = true;
+        best = i;
+        break;
+      }
     }
   }
   return best < 0 ? null : queue.splice(best, 1)[0];
