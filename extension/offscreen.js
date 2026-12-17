@@ -174,14 +174,15 @@ window.addEventListener('storage', event => {
 // 페이지 텍스트가 PFML3 제어 토큰을 주입하지 못하게 한다.
 const clean = (s) => s.replaceAll('<|plamo:', '<|plamo :');
 
-function drain() {
+function drain(reuse) {
   // 엔진을 불러오는 동안에는 새 엔진이 한 번에 처리할 수 있는 양을 모르므로 시작하지 않는다.
   if (!current) {
     if (pending.length) loadModel().catch(() => {});
     return;
   }
   while (active < parallel && pending.length) {
-    const next = take(pending, CONTEXT - reserved, performance.now());
+    const next = take(pending, CONTEXT - reserved, performance.now(), reuse);
+    reuse = undefined;
     if (!next) break;
     const { cost } = next;
     reserved += cost;
@@ -189,7 +190,7 @@ function drain() {
     next.run().finally(() => {
       active--;
       reserved -= cost;
-      drain();
+      drain(next);
     });
   }
 }
@@ -207,7 +208,7 @@ async function translate(wllama, { text, lang, source = '', context = '' }, abor
   const start = performance.now();
   const res = await Promise.race([wllama.gone, wllama.createCompletion({
     prompt: `${head}<|plamo:tag|>input${inputLang}<|plamo:msg|>${clean(text)}<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>${lang}<|plamo:msg|>`,
-    max_tokens: maxTokens(text.length), abortSignal, temperature: 0, stop: STOP,
+    cache_prompt: true, max_tokens: maxTokens(text.length), abortSignal, temperature: 0, stop: STOP,
   })]);
   const tokens = res.usage?.completion_tokens;
   if (tokens >= 8 && PARALLEL > 1) {
@@ -322,7 +323,7 @@ chrome.runtime.onConnect.addListener(port => {
       const solo = first && pieces.length === 1 && estimate <= 1024 && rank <= 1;
       const cost = solo ? CONTEXT : Math.min(CONTEXT, Math.max(Math.floor(CONTEXT / PARALLEL), estimate));
       first = false;
-      const part = { cost, rank, time: performance.now(), signal, fail, run: () => run(index, piece, part) };
+      const part = { context, cost, rank, time: performance.now(), signal, fail, run: () => run(index, piece, part) };
       request.parts.push(part);
       pending.push(part);
     }
