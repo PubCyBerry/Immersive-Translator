@@ -1,6 +1,6 @@
-import { Wllama, WllamaError } from './vendor/wllama/wllama.js';
+import { createEngine } from './hachiue-adapter.js';
 
-import { hardware, concurrency } from './hardware.js';
+import { concurrency } from './hardware.js';
 import { preferences, selectionTitle } from './languages.js';
 import { take, chunks } from './queue.js';
 
@@ -71,45 +71,14 @@ async function modelFile(cachedOnly = false) {
 
 function loadModel(cachedFile) {
   model ??= (async () => {
-    const runtime = () => new Wllama(
-      {
-        default: asset('wllama.wasm'),
-        'wllama.worker.js': asset('wllama-worker.js'),
-        'wllama.module.js': asset('wllama-module.js'),
-        'wllama.pthread.js': asset('wllama-pthread.js'),
-      },
-      { logger },
-    );
     const file = cachedFile ?? await modelFile();
     broadcast({ type: 'status', text: '모델 로드 중…' });
-    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
-    const cores = navigator.hardwareConcurrency;
-    const cpu = hardware(null, cores);
-    const profile = hardware(adapter, cores, (device = localStorage.device));
-    let wllama;
-    for (const config of profile.gpu ? [profile, cpu] : [cpu]) {
-      wllama = runtime();
-      CONTEXT = config.context;
-      parallel = PARALLEL = config.slots;
-      rate = 0;
-      gpuLayers = 0;
-      try {
-        await wllama.loadModel([file], {
-          n_ctx: CONTEXT, n_parallel: PARALLEL, cont_batching: true, n_threads: config.threads,
-          n_gpu_layers: config.gpu ? 99999 : 0, swa_full: true, ctx_shift: false,
-        });
-        break;
-      } catch (e) {
-        await wllama.exit().catch(console.warn);
-        if (!config.gpu) throw e;
-        console.warn('GPU 초기화 실패, CPU로 재시도', e);
-      }
-    }
-    if (!gpuLayers) parallel = PARALLEL = Math.min(PARALLEL, cpu.slots);
-    // 이전 엔진의 크기로 계산해 둔 대기 요청이 새 엔진에 들어가지 못하는 일이 없게 한다.
+    device = localStorage.device;
+    const wllama = await createEngine(file, device === 'cpu');
+    CONTEXT = 8192;
+    parallel = PARALLEL = 1;
+    gpuLayers = Number(wllama.backend === 'WebGPU');
     for (const part of pending) part.cost = Math.min(part.cost, CONTEXT);
-    // llama.cpp는 GPU를 못 잡으면 조용히 CPU로 실행하므로 로드 로그로 확인한다.
-    wllama.backend = gpuLayers > 0 ? 'WebGPU' : 'CPU';
     // 엔진을 버리면 실행 중이던 요청은 답을 받지 못하므로, 버렸다는 사실을 이 promise로 알려 기다림을 끝낸다.
     wllama.gone = new Promise((_, reject) => (wllama.drop = reject));
     wllama.gone.catch(() => {});
@@ -241,7 +210,7 @@ async function warm() {
     }
   } catch (e) {
     // 엔진이 멈춘 것을 여기서 먼저 알았으면 번역을 누르기 전에 다시 불러온다.
-    if (!(e instanceof WllamaError)) {
+    if (!wllama.discarded) {
       discard(wllama, e);
       loadModel().catch(() => {});
     }
@@ -341,7 +310,7 @@ chrome.runtime.onConnect.addListener(port => {
       } catch (e) {
         if (signal.aborted || requests.get(key) !== request) return;
         // 엔진이 멈춰서 실패한 요청은 새 엔진에서 한 번만 다시 시도한다. 모델이 요청을 거절한 경우는 다시 해도 같다.
-        if (!part.retried && !(e instanceof WllamaError) && !(e instanceof LengthError)) {
+        if (!part.retried && !(e instanceof LengthError)) {
           part.retried = true;
           pending.push(part);
           return discard(wllama, e);
