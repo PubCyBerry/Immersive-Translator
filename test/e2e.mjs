@@ -332,9 +332,8 @@ try {
   assert.ok(await page.locator('#badge .plamo-translation').isVisible());
   assert.ok(await page.locator('#clip .plamo-translation').evaluate(el =>
     el.title === el.textContent && el.clientWidth <= el.parentElement.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
-  assert.equal(await page.locator('#scroll .plamo-translation').count(), 0);
-  await page.locator('#scroll').evaluate(el => el.scrollTop = el.scrollHeight);
-  await page.locator('#scroll .plamo-translation').waitFor({ timeout: 6000 });
+  // 스크롤 영역에 가려진 문단도 스크롤하지 않고 번역한다.
+  assert.equal(await page.locator('#scroll .plamo-translation').count(), 1);
   const rowText = page.locator('#row .plamo-translation');
   await rowText.waitFor({ state: 'visible' });
   await page.setViewportSize({ width: 540, height: 720 });
@@ -345,44 +344,51 @@ try {
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
 
-  // 클릭부터 첫 번역문, 화면의 네 항목, 멀리 스크롤한 뒤의 네 항목이 표시될 때까지 잰다.
-  // rest가 있으면 그만큼 쉬었다가 팝업을 열고 사람이 누르는 속도에 맞춰 0.3초 뒤에 번역을 누른다.
+  // 클릭부터 첫 번역문, 화면의 네 항목, 번역 도중 멀리 스크롤한 곳의 네 항목, 스크롤하지 않은 나머지 페이지가
+  // 표시될 때까지 잰다. rest가 있으면 그만큼 쉬었다가 팝업을 열고 사람이 누르는 속도에 맞춰 0.3초 뒤에 번역을 누른다.
   async function measure(rest) {
     await page.goto(page.url());
     await page.locator('main').evaluate(main => {
       main.removeAttribute('id');
+      const middle = Array.from({ length: 60 }, (_, i) => `<p>Archive entry ${i + 1} was reviewed by the editorial team.</p>`);
       main.innerHTML = `<article>
         <section id="start"><h2>Open the project</h2>
           <p>Choose the project you want to open.</p>
           <p>Review the current settings before continuing.</p>
           <p>Press the button to save your changes.</p></section>
-        <section style="margin-top:5000px" id="end"><h2>Next steps</h2>
+        <section style="margin-top:3000px" id="middle">${middle.join('')}</section>
+        <section style="margin-top:3000px" id="end"><h2>Next steps</h2>
           <p>Open your inbox to see the latest messages.</p>
           <p>Choose a folder and save the document.</p>
           <p>The application is now ready to use.</p></section>
         <div style="height:800px"></div></article>`;
       window.timings = {};
       new MutationObserver(() => {
-        for (const key of ['start','end']) {
+        for (const [key, total] of [['start', 4], ['middle', 60], ['end', 4]]) {
           const count = document.querySelectorAll('#'+key+' .plamo-translation').length;
           if (count && !timings[key+'First']) timings[key+'First'] = Date.now();
-          if (count === 4 && !timings[key]) requestAnimationFrame(() => {timings[key] ??= Date.now()});
+          if (count === total && !timings[key+'All']) timings[key+'All'] = Date.now();
+          if (count === total && !timings[key]) requestAnimationFrame(() => {timings[key] ??= Date.now()});
         }
       }).observe(main, { subtree:true, childList:true });
     });
     if (rest) await page.waitForTimeout(rest);
     const startedAt = await clickPopup('#translate', rest ? 300 : 0);
     await page.waitForFunction(() => timings.start);
-    assert.equal(await page.locator('#end .plamo-translation').count(), 0);
+    // 화면의 항목을 모두 표시한 뒤에 화면 밖 항목을 표시한다.
+    assert.deepEqual(await page.evaluate(() =>
+      ['middleFirst', 'endFirst'].filter(key => timings[key] < timings.startAll)), []);
     const jump = await page.evaluate(() => {
       const t = Date.now();
       document.querySelector('#end').scrollIntoView();
       return t;
     });
     await page.waitForFunction(() => timings.end);
+    await page.waitForFunction(() => timings.middle, null, { timeout: 120_000 });
     const times = await page.evaluate(() => timings);
     await clickPopup('#restore');
-    return { first: times.startFirst-startedAt, screen: times.start-startedAt, scroll: times.end-jump };
+    return { first: times.startFirst-startedAt, screen: times.start-startedAt, scroll: times.end-jump,
+      page: times.middle-startedAt };
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   console.log('화면 측정 (ms)', await measure(0));

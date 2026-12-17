@@ -492,7 +492,6 @@
     const { signal } = controller;
     let timer;
     let jobs = [];
-    const near = new Set();
     const sent = new Map();
     let opening, frame, scrolling;
     let serial = 0;
@@ -511,18 +510,9 @@
       if (!signal.aborted && !frame) frame = requestAnimationFrame(pump);
     }
 
-    const viewport = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) near.add(entry.target);
-        else near.delete(entry.target);
-      }
-      if (!frame) pump();
-    }, { rootMargin: '60% 0px' });
-
     function scan() {
       const items = new Map(jobs.map(job => [job.nodes[0][0], job]));
       const fresh = new Map();
-      const elements = new Set();
       for (const job of collect(settings)) {
         const key = job.nodes[0][0];
         const old = items.get(key);
@@ -534,19 +524,13 @@
           items.delete(key);
         } else {
           fresh.set(key, job);
-          viewport.observe(job.el);
         }
-        elements.add(job.el);
       }
       for (const job of items.values()) {
         job.removed = true;
         if (job.span) {
           job.span.remove();
           translations.delete(job.span);
-        }
-        if (!elements.has(job.el)) {
-          viewport.unobserve(job.el);
-          near.delete(job.el);
         }
       }
       jobs = [...fresh.values()];
@@ -561,7 +545,7 @@
       const waiting = [];
       const ranks = [];
       for (const job of jobs) {
-        if (job.done || !near.has(job.el)) continue;
+        if (job.done) continue;
         if (skipText(job.text, lang)) {
           job.done = true;
           continue;
@@ -579,16 +563,20 @@
           }
           continue;
         }
+        // 화면, 스크롤하는 쪽의 가까운 영역, 반대쪽의 가까운 영역, 나머지 페이지 순서로 번역한다.
         const { top, bottom } = job.el.getBoundingClientRect();
-        job.rank = document.hidden ? 3 : top < innerHeight && bottom > 0 ? 1 :
-          (top >= innerHeight) === down ? 2 : 3;
+        job.distance = Math.max(0, top - innerHeight, -bottom);
+        job.rank = job.distance > innerHeight * 0.6 ? 4 : document.hidden ? 3 :
+          !job.distance ? 1 : (top >= innerHeight) === down ? 2 : 3;
         if (job.id == null) waiting.push(job);
         else ranks.push([job.id, job.rank]);
       }
       const visible = waiting.some(job => job.rank === 1);
       const reading = ranks.some(([,rank]) => rank === 1);
-      if (sent.size && waiting.length && (!ranks.length || (visible && !reading))) cancelPending();
-      else if (sent.size) port.postMessage({ type: 'priority', ranks });
+      // 나머지 페이지만 번역하던 중이면 취소하지 않고 화면의 문단을 앞세워 보낸다.
+      if (sent.size && waiting.length && (!ranks.length || (visible && !reading && ranks.some(([,rank]) => rank < 4)))) {
+        cancelPending();
+      } else if (sent.size) port.postMessage({ type: 'priority', ranks });
       if (!waiting.length || opening) return;
       if (!port) {
         opening = true;
@@ -613,9 +601,13 @@
         });
         return;
       }
-      waiting.sort((a, b) => a.rank - b.rank || a.around - b.around || Number(!a.el.closest(HEADING)) - Number(!b.el.closest(HEADING)));
+      waiting.sort((a, b) => a.rank - b.rank || a.around - b.around ||
+        (a.rank < 4 && Number(!a.el.closest(HEADING)) - Number(!b.el.closest(HEADING))) || a.distance - b.distance);
+      let far = sent.size ? ranks.filter(([,rank]) => rank === 4).length : 0;
       for (const job of waiting) {
         if (sent.size >= 40 || ((visible || reading) && job.rank > 1)) break;
+        // 나머지 페이지는 조금씩 보내 화면에 새로 들어온 문단이 엔진을 기다리지 않게 한다.
+        if (job.rank === 4 && far++ >= 6) break;
         job.id = ++serial;
         sent.set(job.id, job);
         port.postMessage({ id: job.id, text: job.text, context: job.context, lang, source, rank: job.rank });
@@ -684,7 +676,6 @@
       clearTimeout(timer);
       clearTimeout(scrolling);
       cancelAnimationFrame(frame);
-      viewport.disconnect();
       cancelPending();
     };
     scan();
