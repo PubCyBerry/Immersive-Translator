@@ -64,6 +64,16 @@ try {
   await controller.click('#options');
   const settings = await settingsTab;
   await settings.waitForURL(new URL('options.html', worker.url()).href);
+  // 설정은 저장 단추를 눌러야 적용된다.
+  async function saveSettings(changes = {}) {
+    for (const [name, value] of Object.entries(changes)) {
+      const field = settings.locator(`[name="${name}"]`);
+      if (await field.evaluate(el => el.tagName) === 'SELECT') await field.selectOption(value);
+      else await field.fill(value);
+    }
+    await settings.click('#save');
+    assert.equal(await settings.locator('#save.primary').count(), 0);
+  }
   async function clickPopup(button, wait = 0) {
     if (button === '#translate') await page.evaluate(() => delete document.documentElement.dataset.finishedBackend);
     await page.bringToFront();
@@ -174,9 +184,16 @@ try {
   assert.equal(await page.locator('h3 .plamo-translation').evaluate(el => el.style.display), 'block');
   assert.equal(await page.locator('[role=alert] .plamo-translation').count(), 1);
   assert.equal(await page.locator('aside .plamo-translation,#toc .plamo-translation,nav .plamo-translation').count(), 0);
-  for (const [name, value] of Object.entries({ scope: 'page', tables: 'skip', headings: 'below', size: '90', gap: '0.8' })) {
-    await settings.selectOption(`[name="${name}"]`, value);
-  }
+  // 저장하지 않은 변경은 적용하지 않고, 저장한 값과 다를 때만 저장 단추를 강조한다.
+  assert.equal(await settings.locator('#save.primary').count(), 0);
+  await settings.selectOption('[name="scope"]', 'page');
+  assert.equal(await settings.locator('#save.primary').count(), 1);
+  await settings.selectOption('[name="scope"]', 'main');
+  assert.equal(await settings.locator('#save.primary').count(), 0);
+  await settings.selectOption('[name="scope"]', 'page');
+  await settings.reload();
+  assert.equal(await settings.inputValue('[name="scope"]'), 'main');
+  await saveSettings({ scope: 'page', tables: 'skip', headings: 'below', size: '90', gap: '0.8' });
   await settings.reload();
   assert.equal(await settings.inputValue('[name="scope"]'), 'page');
   await clickPopup('#translate');
@@ -186,7 +203,11 @@ try {
   assert.ok(await page.locator('nav .plamo-translation').isVisible());
   assert.equal(await page.locator('h2 .plamo-translation').evaluate(el => el.style.display), 'block');
   assert.deepEqual(await page.locator('p .plamo-translation').evaluate(el => [el.style.fontSize, el.style.marginBlockStart]), ['90%', '0.8em']);
+  // 기본값 복원도 저장해야 적용된다.
   await settings.click('button[type="reset"]');
+  assert.equal(await settings.locator('#save.primary').count(), 1);
+  assert.equal(await settings.evaluate(() => localStorage.tables), 'skip');
+  await saveSettings();
   await settings.reload();
   assert.equal(await settings.inputValue('[name="scope"]'), 'page');
   assert.match(await settings.inputValue('[name="instruction"]'), /^고유명사는 .*유지하세요\.$/);
@@ -209,13 +230,13 @@ try {
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
   assert.equal(await page.locator('#search').getAttribute('placeholder'), 'Search the documentation');
-  await settings.selectOption('[name="scope"]', 'main');
+  await saveSettings({ scope: 'main' });
 
   // 번역 옵션은 모델 카드의 예문으로 확인한다.
   async function translateWith({ source, lang, text, ...options }) {
     await controller.selectOption('#source', source);
     await controller.selectOption('#lang', lang);
-    for (const [name, value] of Object.entries(options)) await settings.fill(`[name="${name}"]`, value);
+    await saveSettings(options);
     await page.locator('article').evaluate((article, text) => {
       article.replaceChildren(Object.assign(document.createElement('p'), { id: 'option', textContent: text }));
     }, text);
@@ -235,7 +256,7 @@ try {
   assert.notEqual(await translateWith({ ...paper, instruction: '工作で折り紙を作っています。' }),
     await translateWith({ ...paper, instruction: '' }));
   await settings.click('button[type="reset"]');
-  await settings.selectOption('[name="scope"]', 'main');
+  await saveSettings({ scope: 'main' });
   await controller.selectOption('#source', 'en');
   await controller.selectOption('#lang', 'ko');
 
@@ -419,7 +440,7 @@ try {
     article.innerHTML = '<p>Please check your settings.</p><p>The meeting will start tomorrow.</p>';
   });
   for (const [device, backend] of [['cpu', 'CPU'], ['auto', 'WebGPU']]) {
-    await settings.selectOption('[name="device"]', device);
+    await saveSettings({ device });
     await clickPopup('#translate');
     await waitForTranslation(120_000);
     assert.equal(await backendUsed(), backend);
