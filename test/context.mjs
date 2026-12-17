@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await chromium.launch(process.env.CHROMIUM_PATH
+  ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'msedge' });
 try {
   const page = await browser.newPage();
   await page.setContent('<title>Guide</title><article><h2>Finance</h2><p>Bank</p><h2>Geography</h2><p>Bank</p></article>');
@@ -31,12 +32,12 @@ try {
   assert.equal(await toast.count(), 0);
   assert.ok(await page.locator('.plamo-translation').count());
   await page.evaluate(() => window.receive({ type: 'status', download: 'progress', text: '모델 다운로드 중 50%' }));
-  assert.equal(await toast.innerText(), 'PLaMo: 모델 다운로드 중 50%');
+  assert.equal(await toast.innerText(), 'Immersive Translator: 모델 다운로드 중 50%');
   await page.evaluate(() => {
     window.receive({ type: 'status', download: 'complete', text: '모델 다운로드 완료' });
     window.receive({ type: 'status', text: '모델 로드 중…' });
   });
-  assert.equal(await toast.innerText(), 'PLaMo: 모델 다운로드 완료');
+  assert.equal(await toast.innerText(), 'Immersive Translator: 모델 다운로드 완료');
   await toast.waitFor({ state: 'hidden', timeout: 6000 });
 } finally {
   await browser.close();

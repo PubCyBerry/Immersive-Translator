@@ -22,7 +22,7 @@
         'all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:8px 12px;border-radius:8px;background:#222;color:#fff;font:13px/1.4 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)';
       document.documentElement.append(toast);
     }
-    toast.textContent = `PLaMo: ${text}`;
+    toast.textContent = `Immersive Translator: ${text}`;
     toast.style.display = 'block';
     clearTimeout(hideTimer);
     hideTimer = undefined;

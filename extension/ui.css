@@ -10,7 +10,6 @@ body { margin: 0; color: light-dark(#172823, #eef6f3); background: light-dark(#f
 .popup { width: 344px; padding: 18px; }
 header, h1, .bottom, .options label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 h1 { margin: 0; justify-content: start; font-size: 17px; letter-spacing: -0.4px; }
-.mark { font: bold 18px/30px serif; width: 30px; text-align: center; background: #086651; color: white; border-radius: 9px; }
 button, select {
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
   background: transparent; color: inherit; font: inherit; cursor: pointer;

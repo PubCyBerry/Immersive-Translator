@@ -1,4 +1,4 @@
-import { LANGS, preferences, selectionTitle } from './languages.js';
+import { LANGS, pageLanguage, preferences, selectionTitle } from './languages.js';
 
 const select = document.getElementById('lang');
 const source = document.getElementById('source');
@@ -30,9 +30,22 @@ for (const [name, code] of LANGS.map((code) => [names.of(code), code]).sort((a, 
 const saved = preferences();
 select.value = saved.lang;
 source.value = saved.source;
+const activeTab = chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab);
+let detected;
+function detect() {
+  detected ??= activeTab.then(tab => pageLanguage(tab.id)).catch(() => '');
+  return detected;
+}
+function showDetection() {
+  if (!source.value) detect().then(code => {
+    if (code) source.options[0].textContent = '자동 (' + names.of(code) + ')';
+  });
+}
+showDetection();
 for (const field of [source, select]) {
   field.onchange = () => {
     localStorage.setItem(field.id, field.value);
+    if (field === source) showDetection();
     if (field === select) chrome.contextMenus.update('plamo-selection', { title: selectionTitle(field.value) });
     status.textContent = '';
   };
@@ -45,10 +58,11 @@ async function send(type) {
   }
   const { settings } = preferences();
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = await activeTab;
+    const auto = type === 'plamo-translate' && !source.value ? await detect() : '';
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
     await chrome.tabs.sendMessage(tab.id, {
-      type, source: source.value, lang: select.value, settings,
+      type, source: source.value || (auto === select.value ? '' : auto), lang: select.value, settings,
     });
     close();
   } catch (e) {
