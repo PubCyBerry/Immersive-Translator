@@ -50,7 +50,11 @@ export async function viewportLanguage() {
   if (!sample) return '';
   const { isReliable, languages } = await chrome.i18n.detectLanguage(sample.slice(0, 4096));
   const top = languages.reduce((best, item) => item.percentage > best.percentage ? item : best, { percentage: 0 });
-  return isReliable && top.percentage > 50 ? top.language : '';
+  if (top.percentage <= 50) return '';
+  if (isReliable) return top.language;
+  // 이름이나 짧은 항목이 섞이면 전체 판정이 불확실해진다. 같은 언어로 확실하게 판정된 글이 있으면 받아들인다.
+  const lines = await Promise.all(sample.split('\n').filter(line => line.trim()).map(line => chrome.i18n.detectLanguage(line)));
+  return lines.some(line => line.isReliable && line.languages[0]?.language === top.language) ? top.language : '';
 }
 
 export async function pageLanguage(tabId) {
