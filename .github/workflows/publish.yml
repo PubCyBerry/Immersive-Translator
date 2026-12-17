@@ -1,0 +1,22 @@
+name: Publish PLaMo Translator v0.5.1
+on:
+  push:
+    branches: [publish/v0.5.1]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify and publish v0.5.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: b3248455b144be75ecc25c4fa82f2d373da01e63
+        run: |
+          git archive --format=zip -9 -o PLaMo-Translator.zip "$TARGET:extension"
+          echo 'b135de6b628a3b261ce18a8fe402122d92367db04b3757b6d028a5faabeb18b5  PLaMo-Translator.zip' | sha256sum -c -
+          gh release create v0.5.1 PLaMo-Translator.zip --target "$TARGET" --title 'PLaMo Translator v0.5.1' --notes-file .github/release-notes.md --latest
