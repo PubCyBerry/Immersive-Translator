@@ -6,17 +6,18 @@
   --muted: light-dark(#586762, #b7c4be);
 }
 * { box-sizing: border-box; }
-body { margin: 0; color: light-dark(#172823, #eef6f3); background: light-dark(#fff, #19211f); }
+/* 브라우저는 확장 페이지의 body 글자를 75%로 줄이므로 :root의 크기를 다시 적용한다. */
+body { margin: 0; font: inherit; color: light-dark(#172823, #eef6f3); background: light-dark(#fff, #19211f); }
 .popup { width: 344px; padding: 18px; }
 header, h1, .bottom, .options label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 h1 { margin: 0; justify-content: start; font-size: 17px; letter-spacing: -0.4px; }
-.mark { font: bold 18px/30px serif; width: 30px; text-align: center; background: #086651; color: white; border-radius: 9px; }
-button, select {
+button, select, textarea {
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
   background: transparent; color: inherit; font: inherit; cursor: pointer;
 }
 button { font-weight: 600; }
-button:hover, select:hover { border-color: var(--accent); }
+textarea { width: 100%; resize: vertical; cursor: text; line-height: 1.5; }
+button:hover, select:hover, textarea:hover { border-color: var(--accent); }
 .primary { color: white; background: #086651; border-color: transparent; }
 .primary:hover { background: #055342; }
 #options { font-size: 13px; padding: 5px 10px; }
@@ -26,7 +27,6 @@ button:hover, select:hover { border-color: var(--accent); }
 .languages select { width: 100%; margin-top: 6px; color: light-dark(#172823, #eef6f3); font-size: 14px; }
 #status { color: light-dark(#af2020, #ff9898); }
 #status:empty { display: none; }
-footer { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; color: var(--muted); font-size: 12px; }
 .options main { width: min(540px, 92%); margin: 7vh auto; }
 .options h1 { font-size: 22px; }
 .options p { color: var(--muted); }
@@ -34,5 +34,12 @@ fieldset { margin: 26px 0 18px; padding: 14px 20px; border: 1px solid var(--line
 legend { font-weight: 700; color: var(--accent); padding: 0 5px; font-size: 16px; }
 .options label { padding: 7px 0; flex-wrap: wrap; }
 .options select { width: 180px; }
-fieldset p { font-size: 13px; margin: 4px 0 14px; }
 .bottom span { color: var(--accent); }
+/* 넓은 창에서는 두 열로 놓아 스크롤하지 않고 설정을 훑어볼 수 있게 한다. */
+@media (min-width: 1000px) {
+  .options main { width: min(1120px, 92%); margin: 16px auto 12px; }
+  .options main > p { margin: 8px 0 14px; }
+  .options form { columns: 2; column-gap: 24px; }
+  .options fieldset { break-inside: avoid; margin: 0 0 18px; }
+  .options .bottom { column-span: all; padding-top: 12px; }
+}

@@ -68,6 +68,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'plamo-changed') syncMenu();
+  // 설치 직후에는 항목이 아직 없을 수 있으며, 그때는 만들면서 같은 제목을 쓴다.
+  if (msg?.type === 'plamo-title') {
+    chrome.contextMenus.update(selectionMenu, { title: msg.title }, () => void chrome.runtime.lastError);
+  }
   if (msg?.type !== 'ensure-offscreen') return;
   ensureOffscreen().then(
     () => sendResponse({}),

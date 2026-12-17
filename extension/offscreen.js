@@ -2,6 +2,7 @@ import { Wllama, WllamaError } from './vendor/wllama/wllama.js';
 
 import { hardware, concurrency } from './hardware.js';
 import { preferences, selectionTitle } from './languages.js';
+import { prompt } from './prompt.js';
 import { take, chunks } from './queue.js';
 
 import { validate } from './validation.js';
@@ -171,9 +172,6 @@ window.addEventListener('storage', event => {
   if (event.key === 'preload' || event.key === null) preload();
 });
 
-// 페이지 텍스트가 PFML3 제어 토큰을 주입하지 못하게 한다.
-const clean = (s) => s.replaceAll('<|plamo:', '<|plamo :');
-
 function drain(reuse) {
   // 엔진을 불러오는 동안에는 새 엔진이 한 번에 처리할 수 있는 양을 모르므로 시작하지 않는다.
   if (!current) {
@@ -198,16 +196,12 @@ function drain(reuse) {
 const maxTokens = length => Math.min(2048, 64 + length * 6);
 class LengthError extends Error {}
 
-async function translate(wllama, { text, lang, source = '', context = '' }, abortSignal) {
-  const inputLang = source ? `<|plamo:key|>lang<|plamo:val|>${source}` : '';
-  const head = '<|plamo:tag|>dataset<|plamo:msg|>translation' +
-    '<|plamo:tag|>context<|plamo:msg|>고유명사는 번역하거나 음역하지 말고 원문 표기를 그대로 유지하세요.' +
-    (context ? '\n' + clean(context) : '');
-
+async function translate(wllama, job, abortSignal) {
+  const { text } = job;
   abortSignal?.throwIfAborted();
   const start = performance.now();
   const res = await Promise.race([wllama.gone, wllama.createCompletion({
-    prompt: `${head}<|plamo:tag|>input${inputLang}<|plamo:msg|>${clean(text)}<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>${lang}<|plamo:msg|>`,
+    prompt: prompt(job, localStorage),
     cache_prompt: true, max_tokens: maxTokens(text.length), abortSignal, temperature: 0, stop: STOP,
   })]);
   const tokens = res.usage?.completion_tokens;
@@ -226,6 +220,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
   const prefs = preferences();
   respond({ ...prefs, title: selectionTitle(prefs.lang) });
 });
+
+// 대상 언어를 직접 고르지 않았으면 브라우저의 선호 언어를 따르므로, 우클릭 메뉴의 언어 이름도 함께 바꾼다.
+function retitle() {
+  chrome.runtime.sendMessage({ type: 'plamo-title', title: selectionTitle(preferences().lang) }).catch(() => {});
+}
+window.addEventListener('languagechange', retitle);
+retitle();
 
 // 몇 초만 쉬어도 GPU는 절전 상태로 내려가 첫 연산이 느려진다. 팝업에서 사용자가 움직이는 동안 토큰 하나짜리
 // 연산을 이어서 번역을 누르는 순간에 바로 응답하게 한다. 연산 사이에 간격을 두면 효과가 없다.
@@ -319,7 +320,9 @@ chrome.runtime.onConnect.addListener(port => {
     let remaining = pieces.length;
     const results = [];
     for (const [index, piece] of pieces.entries()) {
-      const estimate = 128 + encoder.encode(clean(context + piece)).length + maxTokens(piece.length);
+      // 제어 토큰은 하나씩, 나머지는 바이트 수로 세어 입력 길이의 상한을 구한다.
+      const input = prompt({ text: piece, lang, source, context }, localStorage).replace(/<\|plamo:\w+\|>/g, ' ');
+      const estimate = encoder.encode(input).length + maxTokens(piece.length);
       const solo = first && pieces.length === 1 && estimate <= 1024 && rank <= 1;
       const cost = solo ? CONTEXT : Math.min(CONTEXT, Math.max(Math.floor(CONTEXT / PARALLEL), estimate));
       first = false;

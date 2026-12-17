@@ -1,4 +1,4 @@
-# PLaMo Translator
+# Immersive Translator
 
 웹페이지의 **원문과 번역문을 함께 보여주는 크롬 확장 프로그램**입니다. 경량 AI 모델이 브라우저에서 직접 실행되며 한국어, 영어, 일본어 등 53개 언어를 지원합니다.
 
@@ -9,17 +9,17 @@
 
 ## 설치 방법
 
-1. [설치용 ZIP](https://github.com/PubCyBerry/PLaMo-Translator/releases/latest/download/PLaMo-Translator.zip)을 내려받아 압축을 풉니다.
+1. [설치용 ZIP](https://github.com/PubCyBerry/Immersive-Translator/releases/latest/download/PLaMo-Translator.zip)을 내려받아 압축을 풉니다.
 2. 크롬 주소창에 `chrome://extensions`를 입력하고 **개발자 모드**를 켭니다.
 3. **압축해제된 확장 프로그램을 로드합니다** 버튼을 누르고 `manifest.json`이 있는 폴더를 선택합니다.
 4. 번역할 웹페이지에서 우클릭하고 **번역**을 누릅니다. 글을 드래그한 뒤 우클릭하면 선택 영역만 번역합니다.
-5. 대상 언어와 설정은 **PLaMo Translator** 팝업에서 바꿉니다.
+5. 브라우저의 선호 언어 중 지원하는 첫 언어가 대상 언어로 지정됩니다. 원본 언어는 모델이 문단별로 판단하며, 화면에 보이는 본문의 언어를 팝업에 표시합니다. 언어와 설정은 **Immersive Translator** 팝업에서 바꿉니다.
 
 ## 성능과 자원 사용량
 
 ### 번역 품질
 
-사용 모델: [PLaMo 3 Translate 0.8B GGUF Q4_K_M](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF)
+사용 모델: [PLaMo 3 Translate 0.8B GGUF Q4_K_M](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) (Built with PLaMo, [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en))
 
 ![영어와 일본어 간 번역 및 다국어 번역에서 세 모델의 점수를 비교한 그래프](docs/images/translation-quality.svg)
 
