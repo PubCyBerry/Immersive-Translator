@@ -6,8 +6,12 @@ import { take, chunks } from './queue.js';
 
 import { validate } from './validation.js';
 
+import { download } from './download.js';
+
+// 병렬 요청이 같은 모델 버전을 받도록 리비전과 파일 크기를 함께 고정한다.
+const MODEL_SIZE = 573126848;
 const MODEL_FILE = 'plamo-3-translate-0.8b-Q4_K_M.gguf';
-const MODEL_URL = `https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/${MODEL_FILE}`;
+const MODEL_URL = `https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/437115d67f543bcf630eac1cdc0735f8cdee4b2e/${MODEL_FILE}`;
 const IDLE_MS = 10 * 60 * 1000;
 let CONTEXT, PARALLEL, rate;
 const encoder = new TextEncoder();
@@ -51,27 +55,16 @@ const keep = (...args) => {
 };
 const logger = { debug: keep, log: keep, warn: keep, error: console.error };
 
-// 내려받은 모델은 OPFS에 둔다. createWritable은 close할 때만 반영되므로 크기가 0보다 크면 다운로드가 끝난 파일이다.
+// 내려받은 모델은 OPFS에 둔다. createWritable은 close할 때만 반영되므로 파일 크기가 일치할 때만 재사용한다.
 async function modelFile(cachedOnly = false) {
   const dir = await navigator.storage.getDirectory();
   const handle = await dir.getFileHandle(MODEL_FILE, { create: !cachedOnly });
   const cached = await handle.getFile();
-  if (cached.size) return cached;
+  if (cached.size === MODEL_SIZE) return cached;
   if (cachedOnly) return;
-  const res = await fetch(MODEL_URL);
-  if (!res.ok) throw new Error(`모델 다운로드 실패 (HTTP ${res.status})`);
-  const total = Number(res.headers.get('content-length'));
-  let loaded = 0;
-  let shown = -1;
-  const progress = new TransformStream({
-    transform(chunk, controller) {
-      loaded += chunk.byteLength;
-      const pct = total ? Math.floor((loaded / total) * 100) : 0;
-      if (pct !== shown) broadcast({ type: 'status', download: 'progress', text: `모델 다운로드 중 ${(shown = pct)}% (최초 1회, 약 570MB)` });
-      controller.enqueue(chunk);
-    },
+  await download(MODEL_URL, MODEL_SIZE, handle, pct => {
+    broadcast({ type: 'status', download: 'progress', text: `모델 다운로드 중 ${pct}% (최초 1회, 약 570MB)` });
   });
-  await res.body.pipeThrough(progress).pipeTo(await handle.createWritable());
   broadcast({ type: 'status', download: 'complete', text: '모델 다운로드 완료' });
   return handle.getFile();
 }
