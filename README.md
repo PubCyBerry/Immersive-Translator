@@ -9,7 +9,7 @@
 
 ## 설치 방법
 
-1. [설치용 ZIP](https://github.com/PubCyBerry/Immersive-Translator/releases/latest/download/PLaMo-Translator.zip)을 내려받아 압축을 풉니다.
+1. [설치용 ZIP](https://github.com/PubCyBerry/Immersive-Translator/releases/latest/download/Immersive-Translator.zip)을 내려받아 압축을 풉니다.
 2. 크롬 주소창에 `chrome://extensions`를 입력하고 **개발자 모드**를 켭니다.
 3. **압축해제된 확장 프로그램을 로드합니다** 버튼을 누르고 `manifest.json`이 있는 폴더를 선택합니다.
 4. 번역할 웹페이지에서 우클릭하고 **번역**을 누릅니다. 글을 드래그한 뒤 우클릭하면 선택 영역만 번역합니다.
