@@ -29,16 +29,16 @@ button:hover, select:hover, textarea:hover { border-color: var(--accent); }
 #status:empty { display: none; }
 .options main { width: min(540px, 92%); margin: 7vh auto; }
 .options h1 { font-size: 22px; }
-.options p { color: var(--muted); }
 fieldset { margin: 26px 0 18px; padding: 14px 20px; border: 1px solid var(--line); border-radius: 14px; }
 legend { font-weight: 700; color: var(--accent); padding: 0 5px; font-size: 16px; }
 .options label { padding: 7px 0; flex-wrap: wrap; }
 .options select { width: 180px; }
 .bottom span { color: var(--accent); }
+.bottom div { display: flex; gap: 10px; }
 /* 넓은 창에서는 두 열로 놓아 스크롤하지 않고 설정을 훑어볼 수 있게 한다. */
 @media (min-width: 1000px) {
   .options main { width: min(1120px, 92%); margin: 16px auto 12px; }
-  .options main > p { margin: 8px 0 14px; }
+  .options h1 { margin-bottom: 18px; }
   .options form { columns: 2; column-gap: 24px; }
   .options fieldset { break-inside: avoid; margin: 0 0 18px; }
   .options .bottom { column-span: all; padding-top: 12px; }

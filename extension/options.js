@@ -2,18 +2,39 @@ import { INSTRUCTION } from './prompt.js';
 
 const form = document.querySelector('form');
 const message = document.querySelector('[role="status"]');
-const fields = form.querySelectorAll('select, textarea');
+const save = document.getElementById('save');
+const fields = [...form.querySelectorAll('select, textarea')];
 form.querySelector('[name="instruction"]').defaultValue = INSTRUCTION;
-for (const field of fields) {
-  const saved = localStorage.getItem(field.name);
-  if (saved !== null) field.value = saved;
+
+const initial = field => field.tagName === 'SELECT'
+  ? ([...field.options].find(option => option.defaultSelected) ?? field.options[0]).value
+  : field.defaultValue;
+const values = () => fields.map(field => field.value);
+
+for (const field of fields) field.value = localStorage.getItem(field.name) ?? initial(field);
+let saved = values();
+
+// 저장한 값과 다른 항목이 있으면 저장 단추를 강조한다.
+function update() {
+  const changed = fields.some((field, i) => field.value !== saved[i]);
+  save.classList.toggle('primary', changed);
+  if (changed) message.textContent = '';
 }
-// 글 입력란은 다른 곳을 누르지 않고 탭을 닫아도 저장되도록 입력할 때마다 저장한다.
-form.oninput = ({ target }) => {
-  localStorage.setItem(target.name, target.value);
-  message.textContent = '저장했습니다.';
+
+form.oninput = update;
+form.onreset = event => {
+  event.preventDefault();
+  for (const field of fields) field.value = initial(field);
+  update();
 };
-form.onreset = () => {
-  for (const field of fields) localStorage.removeItem(field.name);
-  message.textContent = '기본값을 복원했습니다.';
+// 기본값과 같은 항목은 지워 두어 기본값이 바뀌면 그 값을 따른다.
+form.onsubmit = event => {
+  event.preventDefault();
+  for (const field of fields) {
+    if (field.value === initial(field)) localStorage.removeItem(field.name);
+    else localStorage.setItem(field.name, field.value);
+  }
+  saved = values();
+  update();
+  message.textContent = '저장했습니다.';
 };
