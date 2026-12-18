@@ -16,24 +16,34 @@
   const translations = new Map();
   // 입력란에는 요소를 넣을 수 없어 안내 문구 뒤에 번역을 덧붙이고, 되돌릴 원문을 보관한다.
   const placeholders = new Map();
-  let port, toast, hideTimer;
+  let port, toast;
   let stopPage;
 
-  function showDownload({ download, text }) {
-    if (!download) return;
+  // 모델을 내려받거나 불러오는 동안 화면 오른쪽 아래에 스피너를 표시하고, 내려받을 때는 진행률도 함께 표시한다.
+  function showStatus({ state, download, text }) {
+    if (state === 'ready') return hideStatus();
     if (!toast) {
       toast = document.createElement('div');
       toast.className = 'notranslate';
       toast.setAttribute('role', 'status');
       toast.style.cssText =
-        'all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:8px 12px;border-radius:8px;background:#222;color:#fff;font:13px/1.4 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+        'all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647;align-items:center;gap:8px;padding:8px;border-radius:18px;background:#222;color:#fff;font:13px/1.4 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+      const spinner = document.createElement('span');
+      spinner.style.cssText = 'all:initial;display:block;flex:none;box-sizing:border-box;width:18px;height:18px;border:2px solid #fff5;border-top-color:#fff;border-radius:50%';
+      spinner.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: 800, iterations: Infinity });
+      const label = document.createElement('span');
+      label.style.cssText = 'all:initial;font:inherit;color:inherit;padding-right:4px';
+      toast.append(spinner, label);
       document.documentElement.append(toast);
     }
-    toast.textContent = `Immersive Translator: ${text}`;
-    toast.style.display = 'block';
-    clearTimeout(hideTimer);
-    hideTimer = undefined;
-    if (download === 'complete') hideTimer = setTimeout(() => (toast.style.display = 'none'), 4000);
+    toast.setAttribute('aria-label', `Immersive Translator: ${text}`);
+    toast.lastChild.textContent = download ? `Immersive Translator: ${text}` : '';
+    toast.lastChild.style.display = download ? 'inline' : 'none';
+    toast.style.display = 'flex';
+  }
+
+  function hideStatus() {
+    if (toast) toast.style.display = 'none';
   }
 
   const targetScripts = {
@@ -202,6 +212,7 @@
     quickPort?.disconnect();
     quickPort = undefined;
     bubble?.remove();
+    if (!port) hideStatus();
   }
 
   function translateSelection({ text, source, lang }) {
@@ -233,7 +244,11 @@
       quickPort = channel;
       channel.onMessage.addListener(msg => {
         if (id !== quickId) return;
-        if (msg.type === 'status') return place(msg.text);
+        if (msg.type === 'status') {
+          showStatus(msg);
+          return place(msg.state === 'ready' ? '번역 중…' : msg.text);
+        }
+        if (!port) hideStatus();
         place(msg.error || msg.text + (msg.warning ? ' (⚠ ' + msg.warning + ')' : ''));
         channel.disconnect();
         quickPort = undefined;
@@ -504,7 +519,7 @@
       port = undefined;
       for (const job of sent.values()) job.id = undefined;
       sent.clear();
-      if (toast && !hideTimer) toast.style.display = 'none';
+      hideStatus();
     }
 
     function schedule() {
@@ -624,8 +639,9 @@
 
     function receive(msg) {
       if (signal.aborted) return;
-      if (msg.type === 'status') return showDownload(msg);
+      if (msg.type === 'status') return showStatus(msg);
       if (msg.type === 'fatal') {
+        hideStatus();
         paused = true;
         cancelPending();
         return console.error(`모델을 불러오지 못했습니다: ${msg.error}`);

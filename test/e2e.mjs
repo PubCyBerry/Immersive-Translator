@@ -88,9 +88,22 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.finishedBackend, null, { timeout });
   }
 
+  // 모델을 불러오는 동안 오른쪽 아래에 스피너를 표시하고, 다 불러오면 숨긴다.
+  await page.evaluate(() => {
+    window.spinner = [];
+    new MutationObserver(() => {
+      const toast = document.querySelector('div.notranslate[role=status][aria-label*="모델 로드"]');
+      if (!toast || toast.style.display === window.spinner.at(-1)?.display) return;
+      const { right, bottom } = toast.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      window.spinner.push({ display: toast.style.display, right: clientWidth - right, bottom: clientHeight - bottom });
+    }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+  });
   const started = Date.now();
   await clickPopup('#translate');
   await waitForTranslation(20 * 60_000);
+  assert.deepEqual(await page.evaluate(() => spinner.map(({ display }) => display)), ['flex', 'none']);
+  assert.deepEqual(await page.evaluate(() => [spinner[0].right, spinner[0].bottom]), [16, 16]);
   const backendUsed = () => page.locator('html').getAttribute('data-finished-backend');
   console.log(`소요 시간 ${((Date.now() - started) / 1000).toFixed(1)}s`);
 
