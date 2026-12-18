@@ -25,20 +25,27 @@ try {
   assert.deepEqual(await page.evaluate(() => window.jobs), ['Guide\nFinance', 'Guide\nGeography']);
   const toast = page.locator('div.notranslate[role=status]');
   assert.equal(await toast.count(), 0);
+  // 모델을 불러오는 동안 스피너만 표시하고, 불러오기가 끝나면 숨긴다.
+  await page.evaluate(() => window.receive({ type: 'status', state: 'loading', text: '모델 로드 중…' }));
+  assert.ok(await toast.isVisible());
+  assert.equal(await toast.innerText(), '');
+  assert.equal(await toast.getAttribute('aria-label'), 'Immersive Translator: 모델 로드 중…');
   await page.evaluate(() => {
-    window.receive({ type: 'status', text: '모델 로드 중…' });
+    window.receive({ type: 'status', state: 'ready' });
     for (const id of window.requests) window.receive({ id, text: '은행', backend: 'CPU' });
   });
-  assert.equal(await toast.count(), 0);
+  assert.ok(await toast.isHidden());
   assert.ok(await page.locator('.plamo-translation').count());
+  // 모델을 내려받는 동안에는 스피너 옆에 진행률을 표시한다.
   await page.evaluate(() => window.receive({ type: 'status', download: 'progress', text: '모델 다운로드 중 50%' }));
   assert.equal(await toast.innerText(), 'Immersive Translator: 모델 다운로드 중 50%');
   await page.evaluate(() => {
     window.receive({ type: 'status', download: 'complete', text: '모델 다운로드 완료' });
-    window.receive({ type: 'status', text: '모델 로드 중…' });
+    window.receive({ type: 'status', state: 'loading', text: '모델 로드 중…' });
   });
-  assert.equal(await toast.innerText(), 'Immersive Translator: 모델 다운로드 완료');
-  await toast.waitFor({ state: 'hidden', timeout: 6000 });
+  assert.equal(await toast.innerText(), '');
+  await page.evaluate(() => window.receive({ type: 'status', state: 'ready' }));
+  assert.ok(await toast.isHidden());
 
   // 기본 설정은 화면에 보이는 메뉴와 버튼까지 번역하고, 본문 우선은 본문만 번역한다.
   const around = await browser.newPage();
