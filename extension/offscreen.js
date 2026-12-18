@@ -82,7 +82,7 @@ function loadModel(cachedFile) {
       { logger },
     );
     const file = cachedFile ?? await modelFile();
-    broadcast({ type: 'status', text: '모델 로드 중…' });
+    broadcast({ type: 'status', state: 'loading', text: '모델 로드 중…' });
     const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
     const cores = navigator.hardwareConcurrency;
     const cpu = hardware(null, cores);
@@ -124,6 +124,7 @@ function loadModel(cachedFile) {
       }
     }
     current = wllama;
+    broadcast({ type: 'status', state: 'ready' });
     setTimeout(drain);
     return wllama;
   })().catch((e) => {
