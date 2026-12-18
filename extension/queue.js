@@ -1,10 +1,10 @@
-// 긴 요청도 1초 이상 기다렸다면 먼저 공간을 확보한다.
+// 긴 요청도 1초 이상 기다렸다면 먼저 공간을 확보한다. 화면에서 먼 요청(rank 4)은 오래 기다려도 화면의 요청보다 앞서지 않는다.
 export function take(queue, available, now, reuse) {
   let best = -1;
   let score = Infinity;
   for (let i = 0; i < queue.length; i++) {
     const job = queue[i];
-    const age = now - job.time;
+    const age = Math.min(now - job.time, job.rank < 4 ? Infinity : 999);
     if (age >= 1000) {
       if (best < 0 || queue[best].rank > 0) best = job.cost <= available ? i : -1;
       break;
