@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
 const root = join(import.meta.dirname, '..');
-const ext = join(tmpdir(), 'plamo-translator-e2e-ext');
-const profile = join(tmpdir(), 'plamo-translator-e2e-profile'); // 모델 캐시를 다음 실행에 다시 쓴다.
+const ext = join(tmpdir(), 'immersive-translator-e2e-ext');
+const profile = join(tmpdir(), 'immersive-translator-e2e-profile'); // 모델 캐시를 다음 실행에 다시 쓴다.
 
 // 자동화에는 activeTab을 주는 사용자 클릭이 없으므로 테스트용 사본에만 호스트 권한을 넣는다.
 await rm(ext, { recursive: true, force: true });
