@@ -52,22 +52,31 @@ chrome.windows.onFocusChanged.addListener(syncMenu);
 const tabKey = id => 'translate-tab:' + id;
 chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(tabKey(id)));
 
-async function resume(tabId, documentId) {
+async function resume(tabId) {
   const key = tabKey(tabId);
   const saved = (await chrome.storage.session.get(key))[key];
   if (!saved || await translated(tabId)) return;
   const { settings } = await readPreferences();
   if (!settings.keepTranslation) return chrome.storage.session.remove(key);
-  if (!documentId) {
-    const [frame] = await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
-    documentId = frame.documentId;
-  }
+  const [{ documentId }] = await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
   // 주입 중 원문 보기나 다른 페이지 이동이 발생하면 오래된 요청을 보내지 않는다.
   const current = (await chrome.storage.session.get(key))[key];
   if (current?.token !== saved.token) return;
   await chrome.tabs.sendMessage(tabId, {
     type: pageMenu, source: saved.source, lang: saved.lang, settings, resume: true,
   }, { documentId });
+}
+
+// 뒤로 가기 캐시에서 돌아온 페이지를 탭의 현재 상태에 맞춘다. 번역문이 그대로 맞으면 아무것도 하지 않는다.
+async function revisit(tabId, documentId, shown) {
+  const { settings } = await readPreferences();
+  if (!settings.keepTranslation) return;
+  const key = tabKey(tabId);
+  const saved = (await chrome.storage.session.get(key))[key];
+  if (!saved && !shown) return;
+  await chrome.tabs.sendMessage(tabId, saved
+    ? { type: pageMenu, source: saved.source, lang: saved.lang, settings, resume: true }
+    : { type: 'plamo-restore', resume: true }, { documentId });
 }
 
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
@@ -94,7 +103,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'plamo-pageshow' && sender.tab && sender.frameId === 0) {
-    resume(sender.tab.id, sender.documentId).catch(e => console.debug('번역 유지 건너뜀', e.message));
+    revisit(sender.tab.id, sender.documentId, msg.shown).catch(e => console.debug('번역 유지 건너뜀', e.message));
   }
   if (msg?.type === 'plamo-changed' && sender.tab && sender.frameId === 0) {
     const key = tabKey(sender.tab.id);

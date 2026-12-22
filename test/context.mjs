@@ -11,7 +11,7 @@ try {
     window.requests = [];
     window.chrome.runtime = {
       onMessage: { addListener(fn) { window.start = fn; } },
-      sendMessage: async () => ({}),
+      sendMessage: async msg => { window.sent = msg; return {}; },
       connect: () => ({
         onMessage: { addListener(fn) { window.receive = fn; } }, onDisconnect: { addListener() {} },
         disconnect() {},
@@ -46,6 +46,30 @@ try {
   assert.equal(await toast.innerText(), '');
   await page.evaluate(() => window.receive({ type: 'status', state: 'ready' }));
   assert.ok(await toast.isHidden());
+
+  // 뒤로 가기 캐시에서 돌아온 페이지는 번역문을 그대로 쓰고, 그사이 원문 보기를 눌렀으면 지운다.
+  const translated = page.locator('.plamo-translation');
+  const count = await translated.count();
+  const requested = await page.evaluate(() => {
+    for (const type of ['pagehide', 'pageshow']) dispatchEvent(new PageTransitionEvent(type, { persisted: true }));
+    return window.requests.length;
+  });
+  assert.deepEqual(await page.evaluate(() => [window.sent.type, window.sent.shown.lang]), ['plamo-pageshow', 'ko']);
+  await page.evaluate(() => window.start({ type: 'plamo-translate', lang: 'ko', resume: true }));
+  await page.waitForTimeout(300);
+  assert.equal(await translated.count(), count);
+  assert.equal(await page.evaluate(() => window.requests.length), requested);
+  // 페이지를 이동하면서 body를 교체하는 사이트에서도 번역을 이어간다.
+  await page.evaluate(() => {
+    const body = document.createElement('body');
+    body.innerHTML = '<article><p id="swapped">Harbor</p></article>';
+    document.body.replaceWith(body);
+  });
+  await page.waitForFunction(count => window.requests.length > count, requested, { timeout: 3000 });
+  await page.evaluate(() => window.receive({ id: window.requests.at(-1), text: '항구', backend: 'CPU' }));
+  await page.locator('#swapped .plamo-translation').waitFor({ timeout: 3000 });
+  await page.evaluate(() => window.start({ type: 'plamo-restore', resume: true }));
+  assert.equal(await translated.count(), 0);
 
   // 기본 설정은 화면에 보이는 메뉴와 버튼까지 번역하고, 본문 우선은 본문만 번역한다.
   const around = await browser.newPage();

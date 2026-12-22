@@ -4,6 +4,7 @@ import { hardware, concurrency } from './hardware.js';
 import { preferences, selectionTitle } from './languages.js';
 import { prompt } from './prompt.js';
 import { take, chunks } from './queue.js';
+import { createCache } from './cache.js';
 
 import { validate } from './validation.js';
 
@@ -32,11 +33,14 @@ let device;
 const pending = [];
 let reserved = 0;
 let idleTimer;
+// 뒤로 가기나 새로고침으로 같은 글을 다시 번역할 때 모델을 거치지 않고 답한다.
+const cache = createCache();
 
 function touch() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
     if (active) return touch();
+    cache.clear();
     if (!model || localStorage.preload !== 'ready') close();
   }, IDLE_MS);
 }
@@ -169,7 +173,10 @@ async function restart() {
 }
 
 window.addEventListener('storage', event => {
-  if (event.key === 'device' || event.key === null) restart();
+  if (event.key === 'device' || event.key === null) {
+    cache.clear();
+    restart();
+  }
   if (event.key === 'preload' || event.key === null) preload();
 });
 
@@ -304,6 +311,13 @@ chrome.runtime.onConnect.addListener(port => {
         !LANG.test(lang) || (source !== '' && !LANG.test(source))) {
       return port.postMessage({ id, error: '잘못된 번역 요청' });
     }
+    // 입력 전체가 같을 때만 재사용한다. 다른 사이트가 번역 시간으로 읽은 글을 추측하지 못하도록 사이트별로 구분한다.
+    const saved = port.sender?.origin + '\n' + prompt({ text, lang, source, context }, localStorage);
+    const hit = cache.get(saved);
+    if (hit) {
+      touch();
+      return port.postMessage({ id, ...hit });
+    }
     if (!greeted && loading) port.postMessage(loading);
     greeted = true;
     if (failed || !(await loadModel().catch(fail)) || signal.aborted) return;
@@ -342,7 +356,9 @@ chrome.runtime.onConnect.addListener(port => {
         const result = results.join(' ');
         const warning = validate(text, result, lang);
         requests.delete(key);
-        for (const id of request.ids) port.postMessage({ id, text: result, warning, backend: wllama.backend });
+        const answer = { text: result, warning, backend: wllama.backend };
+        cache.set(saved, answer);
+        for (const id of request.ids) port.postMessage({ id, ...answer });
       } catch (e) {
         if (signal.aborted || requests.get(key) !== request) return;
         // 엔진이 멈춰서 실패한 요청은 새 엔진에서 한 번만 다시 시도한다. 모델이 요청을 거절한 경우는 다시 해도 같다.
