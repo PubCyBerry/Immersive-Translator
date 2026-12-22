@@ -423,6 +423,31 @@ try {
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
 
+  // 넘친 항목을 사이트가 숨기는 탭 메뉴에서 번역문 때문에 표시와 숨김이 반복되지 않아야 한다.
+  await page.locator('article').evaluate(article => {
+    article.innerHTML = `
+      <div id="tabs" style="width:max-content;height:80px;overflow:hidden">
+        <ul style="display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none;font:14px/20px Arial">
+          <li style="height:80px">코드</li><li id="tab" style="height:80px;white-space:nowrap">Security and quality</li>
+        </ul>
+      </div>`;
+    const tabs = article.querySelector('#tabs');
+    const tab = article.querySelector('#tab');
+    tabs.style.width = tabs.offsetWidth + 10 + 'px';
+    window.toggles = 0;
+    new IntersectionObserver(([entry]) => {
+      toggles++;
+      tab.style.visibility = entry.isIntersecting ? '' : 'hidden';
+      tab.ariaHidden = String(!entry.isIntersecting);
+    }, { root: tabs }).observe(tab);
+  });
+  await clickPopup('#translate');
+  await page.locator('#tab[aria-hidden="true"] .plamo-translation').waitFor({ state: 'attached', timeout: 6000 });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => toggles), 2);
+  await clickPopup('#restore');
+  await translations.first().waitFor({ state: 'detached' });
+
   // 클릭부터 첫 번역문, 화면의 네 항목, 번역 도중 멀리 스크롤한 곳의 네 항목, 스크롤하지 않은 나머지 페이지가
   // 표시될 때까지 잰다. rest가 있으면 그만큼 쉬었다가 팝업을 열고 사람이 누르는 속도에 맞춰 0.3초 뒤에 번역을 누른다.
   async function measure(rest) {

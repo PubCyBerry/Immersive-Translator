@@ -541,7 +541,13 @@
           fresh.set(key, job);
         }
       }
-      for (const job of items.values()) {
+      for (const [key, job] of items) {
+        // 번역문 때문에 넘쳐 사이트가 숨긴 항목에서 번역문을 지우면, 자리가 다시 남아 표시와 숨김이 반복된다.
+        if (job.span?.isConnected && !fresh.has(key) && !job.el.checkVisibility({ visibilityProperty: true }) &&
+            job.nodes.every(([node, value]) => job.el.contains(node) && node.nodeValue === value)) {
+          fresh.set(key, job);
+          continue;
+        }
         job.removed = true;
         if (job.span) {
           job.span.remove();
