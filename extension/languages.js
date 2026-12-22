@@ -5,7 +5,7 @@ export const LANGS =
 export function preferences() {
   const { scope, headings, size, gap, tables } = localStorage;
   return {
-    settings: { scope, headings, size, gap, tables },
+    settings: { scope, headings, size, gap, tables, keepTranslation: localStorage.keepTranslation !== 'off' },
     source: LANGS.includes(localStorage.source) ? localStorage.source : '',
     lang: defaultTarget(localStorage.lang, navigator.languages, navigator.language),
   };

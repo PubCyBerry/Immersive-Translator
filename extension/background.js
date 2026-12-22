@@ -47,8 +47,34 @@ async function syncMenu() {
 chrome.runtime.onStartup.addListener(syncMenu);
 chrome.tabs.onActivated.addListener(syncMenu);
 chrome.windows.onFocusChanged.addListener(syncMenu);
-chrome.tabs.onUpdated.addListener((_id, change) => {
+
+// 번역을 시작한 탭의 언어만 보관한다. 서비스 워커가 중단돼도 같은 세션에서 이어진다.
+const tabKey = id => 'translate-tab:' + id;
+chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(tabKey(id)));
+
+async function resume(tabId, documentId) {
+  const key = tabKey(tabId);
+  const saved = (await chrome.storage.session.get(key))[key];
+  if (!saved || await translated(tabId)) return;
+  const { settings } = await readPreferences();
+  if (!settings.keepTranslation) return chrome.storage.session.remove(key);
+  if (!documentId) {
+    const [frame] = await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    documentId = frame.documentId;
+  }
+  // 주입 중 원문 보기나 다른 페이지 이동이 발생하면 오래된 요청을 보내지 않는다.
+  const current = (await chrome.storage.session.get(key))[key];
+  if (current?.token !== saved.token) return;
+  await chrome.tabs.sendMessage(tabId, {
+    type: pageMenu, source: saved.source, lang: saved.lang, settings, resume: true,
+  }, { documentId });
+}
+
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (change.status) syncMenu();
+  if (change.status === 'complete' && /^https?:\/\//.test(tab.url ?? '')) {
+    resume(id).catch(e => console.debug('번역 유지 건너뜀', e.message));
+  }
 });
 
 async function runMenu(info, tab) {
@@ -66,8 +92,21 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   runMenu(info, tab).catch(e => console.warn('메뉴를 실행할 수 없습니다.', e.message));
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === 'plamo-changed') syncMenu();
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === 'plamo-pageshow' && sender.tab && sender.frameId === 0) {
+    resume(sender.tab.id, sender.documentId).catch(e => console.debug('번역 유지 건너뜀', e.message));
+  }
+  if (msg?.type === 'plamo-changed' && sender.tab && sender.frameId === 0) {
+    const key = tabKey(sender.tab.id);
+    if (!msg.resume) {
+      if (msg.keep) {
+        chrome.storage.session.set({ [key]: { source: msg.source, lang: msg.lang, token: crypto.randomUUID() } });
+      } else {
+        chrome.storage.session.remove(key);
+      }
+    }
+    syncMenu();
+  }
   // 설치 직후에는 항목이 아직 없을 수 있으며, 그때는 만들면서 같은 제목을 쓴다.
   if (msg?.type === 'plamo-title') {
     chrome.contextMenus.update(selectionMenu, { title: msg.title }, () => void chrome.runtime.lastError);

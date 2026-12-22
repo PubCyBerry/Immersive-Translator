@@ -10,7 +10,7 @@ const root = join(import.meta.dirname, '..');
 const ext = join(tmpdir(), 'immersive-translator-e2e-ext');
 const profile = join(tmpdir(), 'immersive-translator-e2e-profile'); // 모델 캐시를 다음 실행에 다시 쓴다.
 
-// 자동화에는 activeTab을 주는 사용자 클릭이 없으므로 테스트용 사본에만 호스트 권한을 넣는다.
+// 실제 확장과 동일한 사이트 접근 권한으로 페이지 이동을 확인한다.
 await rm(ext, { recursive: true, force: true });
 await cp(join(root, 'extension'), ext, { recursive: true });
 // 테스트 사본에서만 마지막 응답의 실행 장치를 기록한다.
@@ -22,8 +22,7 @@ await writeFile(content, script.replace(flush,
   flush + ' document.documentElement.dataset.finishedBackend = msg.backend;'));
 
 const manifest = JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8'));
-manifest.host_permissions = ['http://127.0.0.1/*'];
-await writeFile(join(ext, 'manifest.json'), JSON.stringify(manifest));
+assert.deepEqual(manifest.host_permissions, ['http://*/*', 'https://*/*']);
 
 const html = await readFile(join(import.meta.dirname, 'page.html'));
 const server = createServer((_req, res) => res.setHeader('content-type', 'text/html').end(html));
@@ -64,6 +63,7 @@ try {
   await controller.click('#options');
   const settings = await settingsTab;
   await settings.waitForURL(new URL('options.html', worker.url()).href);
+  assert.equal(await settings.inputValue('[name="keepTranslation"]'), 'on');
   // 설정은 저장 단추를 눌러야 적용된다.
   async function saveSettings(changes = {}) {
     for (const [name, value] of Object.entries(changes)) {
@@ -300,6 +300,8 @@ try {
   await page.mouse.click(5, 5);
   assert.equal(await bubble.count(), 0);
 
+  assert.deepEqual(await worker.evaluate(() => chrome.storage.session.getKeys()), []);
+
   // 선택한 글이 없을 때의 메뉴 항목은 보이는 탭의 상태에 따라 번역과 원문 보기로 바뀐다.
   await worker.evaluate(() => {
     const update = chrome.contextMenus.update.bind(chrome.contextMenus);
@@ -345,7 +347,50 @@ try {
   await page.locator('#new .plamo-translation').waitFor({ timeout: 6000 });
   await pageMenu('원문 보기');
   await page.reload();
+  await pageMenu('원문 보기');
+  await page.locator('#title .plamo-translation').waitFor({ timeout: 8000 });
+
+  const other = url.replace('127.0.0.1', 'localhost') + 'second';
+  const onPage = async () => {
+    await page.locator('#title .plamo-translation[lang="ko"]').waitFor({ timeout: 8000 });
+    assert.equal(await page.locator('#title .plamo-translation').count(), 1);
+  };
+  await page.goto(other);
+  await onPage();
+  await page.goBack();
+  await onPage();
+  await page.goForward();
+  await onPage();
+  const separate = await context.newPage();
+  await separate.goto(other);
+  await separate.waitForTimeout(500);
+  assert.equal(await separate.locator('.plamo-translation').count(), 0);
+  await separate.close();
+  assert.equal((await controller.evaluate(() => chrome.storage.session.getKeys())).length, 1);
+  await clickPopup('#restore');
+  await page.goBack();
+  assert.deepEqual(await controller.evaluate(() => chrome.storage.session.getKeys()), []);
   await pageMenu('번역');
+  await page.waitForTimeout(500);
+  assert.equal(await translations.count(), 0);
+
+  await clickPopup('#translate');
+  await onPage();
+  await page.goto(other);
+  await onPage();
+  await saveSettings({ keepTranslation: 'off' });
+  await settings.reload();
+  assert.equal(await settings.inputValue('[name="keepTranslation"]'), 'off');
+  await page.goto(url);
+  await pageMenu('번역');
+  await clickPopup('#translate');
+  await onPage();
+  await page.reload();
+  await pageMenu('번역');
+  await page.waitForTimeout(500);
+  assert.equal(await translations.count(), 0);
+  await saveSettings({ keepTranslation: 'on' });
+  console.log('페이지 이동 후 번역 유지 검사 통과');
 
   // 고정 높이 링크, 말줄임 열, 좁은 행과 스크롤 영역을 함께 확인한다.
   await page.locator('article').evaluate(article => {

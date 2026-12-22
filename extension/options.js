@@ -28,7 +28,7 @@ form.onreset = event => {
   update();
 };
 // 기본값과 같은 항목은 지워 두어 기본값이 바뀌면 그 값을 따른다.
-form.onsubmit = event => {
+form.onsubmit = async event => {
   event.preventDefault();
   for (const field of fields) {
     if (field.value === initial(field)) localStorage.removeItem(field.name);
@@ -37,4 +37,8 @@ form.onsubmit = event => {
   saved = values();
   update();
   message.textContent = '저장했습니다.';
+  if (form.elements.keepTranslation.value === 'off') {
+    const keys = await chrome.storage.session.getKeys();
+    await chrome.storage.session.remove(keys.filter(key => key.startsWith('translate-tab:')));
+  }
 };

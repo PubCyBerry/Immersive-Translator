@@ -697,7 +697,17 @@
     scan();
   }
 
+  // 뒤로 가기 캐시에 이전 번역문과 진행 중인 요청을 남기지 않는다.
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) restore();
+  });
+
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) chrome.runtime.sendMessage({ type: 'plamo-pageshow' }).catch(() => {});
+  });
+
   chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
+    if (msg?.resume && stopPage) return;
     if (msg?.type === 'plamo-state') return respond({ translated: Boolean(stopPage) });
     if (msg?.lang && msg.lang === msg.source && msg.type !== 'plamo-restore') {
       return console.warn('팝업에서 서로 다른 언어를 선택하세요.');
@@ -709,7 +719,11 @@
     }
     // 우클릭 메뉴가 번역과 원문 보기 중 맞는 항목을 표시하도록 알린다.
     if (msg?.type === 'plamo-translate' || msg?.type === 'plamo-restore') {
-      chrome.runtime.sendMessage({ type: 'plamo-changed' }).catch(() => {});
+      chrome.runtime.sendMessage({
+        type: 'plamo-changed', resume: msg.resume,
+        keep: msg.type === 'plamo-translate' && msg.settings?.keepTranslation,
+        source: msg.source, lang: msg.lang,
+      }).catch(() => {});
     }
   });
 })();
