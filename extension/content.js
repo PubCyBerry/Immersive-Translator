@@ -17,7 +17,8 @@
   // 입력란에는 요소를 넣을 수 없어 안내 문구 뒤에 번역을 덧붙이고, 되돌릴 원문을 보관한다.
   const placeholders = new Map();
   let port, toast;
-  let stopPage;
+  // 번역 중인 페이지의 언어와 제어 함수. 번역하지 않은 페이지에서는 비어 있다.
+  let page;
 
   // 모델을 내려받거나 불러오는 동안 화면 오른쪽 아래에 스피너를 표시하고, 내려받을 때는 진행률도 함께 표시한다.
   function showStatus({ state, download, text }) {
@@ -194,8 +195,8 @@
 
   function restore() {
     closeQuick();
-    stopPage?.();
-    stopPage = undefined;
+    page?.stop();
+    page = undefined;
     port?.disconnect();
     port = undefined;
     mounts.length = 0;
@@ -669,10 +670,10 @@
     let lastScan = performance.now();
     const observer = new MutationObserver(records => {
       const changed = records.some(r => {
-        if (r.target.parentElement?.closest(skip)) return false;
+        if (r.target.parentElement?.closest(skip) || document.head?.contains(r.target)) return false;
         if (r.type === 'attributes') return !r.target.matches('.plamo-translation');
         if (r.type === 'characterData') return true;
-        return [...r.addedNodes, ...r.removedNodes].some(n => !n.matches?.('.plamo-translation'));
+        return [...r.addedNodes, ...r.removedNodes].some(n => !n.matches?.('.notranslate'));
       });
       if (changed) {
         clearTimeout(timer);
@@ -682,7 +683,8 @@
         }, Math.max(0, Math.min(180, lastScan + 1200 - performance.now())));
       }
     });
-    observer.observe(document.body, { childList: true, characterData: true, subtree: true,
+    // 페이지를 이동하면서 body를 통째로 교체하는 사이트가 있어 문서 전체를 본다.
+    observer.observe(document.documentElement, { childList: true, characterData: true, subtree: true,
       attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'open', 'href', 'data-state'] });
     window.addEventListener('scroll', () => {
       clearTimeout(scrolling);
@@ -692,29 +694,35 @@
       }, 65);
     }, { capture: true, passive: true, signal });
     document.addEventListener('visibilitychange', schedule, { signal });
-    stopPage = () => {
+    page = { source, lang, pause: cancelPending, wake: schedule, stop() {
       controller.abort();
       observer.disconnect();
       clearTimeout(timer);
       clearTimeout(scrolling);
       cancelAnimationFrame(frame);
       cancelPending();
-    };
+    } };
     scan();
   }
 
-  // 뒤로 가기 캐시에 이전 번역문과 진행 중인 요청을 남기지 않는다.
+  // 뒤로 가기 캐시에 들어가는 페이지는 번역문을 그대로 두고 진행 중인 요청만 멈춘다. 돌아오면 나머지를 이어서 번역하고,
+  // 그사이 원문 보기를 눌렀거나 언어를 바꿨는지 확인한다.
   window.addEventListener('pagehide', event => {
-    if (event.persisted) restore();
+    if (!event.persisted) return;
+    closeQuick();
+    page?.pause();
   });
 
   window.addEventListener('pageshow', event => {
-    if (event.persisted) chrome.runtime.sendMessage({ type: 'plamo-pageshow' }).catch(() => {});
+    if (!event.persisted) return;
+    page?.wake();
+    const shown = page && { source: page.source, lang: page.lang };
+    chrome.runtime.sendMessage({ type: 'plamo-pageshow', shown }).catch(() => {});
   });
 
   chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
-    if (msg?.resume && stopPage) return;
-    if (msg?.type === 'plamo-state') return respond({ translated: Boolean(stopPage) });
+    if (msg?.resume && page && msg.source === page.source && msg.lang === page.lang) return;
+    if (msg?.type === 'plamo-state') return respond({ translated: Boolean(page) });
     if (msg?.lang && msg.lang === msg.source && msg.type !== 'plamo-restore') {
       return console.warn('팝업에서 서로 다른 언어를 선택하세요.');
     }

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node test/e2e.mjs",
-    "test:ci": "node --test --test-concurrency=1 test/context.mjs test/download.mjs test/hardware.mjs test/languages.mjs test/prompt.mjs test/queue.mjs test/validation.mjs test/viewport.mjs"
+    "test:ci": "node --test --test-concurrency=1 test/cache.mjs test/context.mjs test/download.mjs test/hardware.mjs test/languages.mjs test/prompt.mjs test/queue.mjs test/validation.mjs test/viewport.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0"

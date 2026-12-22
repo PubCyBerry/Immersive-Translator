@@ -450,18 +450,20 @@ try {
 
   // 클릭부터 첫 번역문, 화면의 네 항목, 번역 도중 멀리 스크롤한 곳의 네 항목, 스크롤하지 않은 나머지 페이지가
   // 표시될 때까지 잰다. rest가 있으면 그만큼 쉬었다가 팝업을 열고 사람이 누르는 속도에 맞춰 0.3초 뒤에 번역을 누른다.
-  async function measure(rest) {
+  // 이름이 같으면 같은 글이 되어 이전 결과를 재사용하고, 다르면 모델로 번역한다.
+  async function measure(rest, name) {
     await page.goto(page.url());
-    await page.locator('main').evaluate(main => {
+    await page.locator('main').evaluate((main, name) => {
       main.removeAttribute('id');
+      document.title = name;
       const middle = Array.from({ length: 60 }, (_, i) => `<p>Archive entry ${i + 1} was reviewed by the editorial team.</p>`);
       main.innerHTML = `<article>
-        <section id="start"><h2>Open the project</h2>
+        <section id="start"><h2>Open the ${name} project</h2>
           <p>Choose the project you want to open.</p>
           <p>Review the current settings before continuing.</p>
           <p>Press the button to save your changes.</p></section>
         <section style="margin-top:3000px" id="middle">${middle.join('')}</section>
-        <section style="margin-top:3000px" id="end"><h2>Next steps</h2>
+        <section style="margin-top:3000px" id="end"><h2>Next ${name} steps</h2>
           <p>Open your inbox to see the latest messages.</p>
           <p>Choose a folder and save the document.</p>
           <p>The application is now ready to use.</p></section>
@@ -475,7 +477,7 @@ try {
           if (count === total && !timings[key]) requestAnimationFrame(() => {timings[key] ??= Date.now()});
         }
       }).observe(main, { subtree:true, childList:true });
-    });
+    }, name);
     if (rest) await page.waitForTimeout(rest);
     const startedAt = await clickPopup('#translate', rest ? 300 : 0);
     await page.waitForFunction(() => timings.start);
@@ -495,8 +497,12 @@ try {
       page: times.middle-startedAt };
   }
   await page.setViewportSize({ width: 1280, height: 720 });
-  console.log('화면 측정 (ms)', await measure(0));
-  console.log('3초 쉰 뒤 측정 (ms)', await measure(3000));
+  const fresh = await measure(0, 'first');
+  console.log('화면 측정 (ms)', fresh);
+  console.log('3초 쉰 뒤 측정 (ms)', await measure(3000, 'second'));
+  const cached = await measure(0, 'first');
+  console.log('같은 글 재번역 측정 (ms)', cached);
+  assert.ok(cached.page < fresh.page / 2, '이전 번역 결과를 재사용하지 않음');
   await page.goto(url);
 
   // 길이가 다른 문단과 중복 문장이 섞여도 요청한 위치에 각각 표시한다.
@@ -552,7 +558,8 @@ try {
   await clickPopup('#restore');
   await translations.first().waitFor({ state: 'detached' });
 
-  // 번역이 실행 중일 때 장치를 잃어도 실행 중이던 문단까지 모두 번역한다.
+  // 번역이 실행 중일 때 장치를 잃어도 실행 중이던 문단까지 모두 번역한다. 제목을 바꿔 이전 결과를 재사용하지 않게 한다.
+  await page.evaluate(() => { document.title = 'Second run'; });
   await clickPopup('#translate');
   await browser.send('Browser.crashGpuProcess');
   await waitForTranslation(180_000);
